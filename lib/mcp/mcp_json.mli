@@ -3,7 +3,10 @@ val meal_json : Meal.t -> (Yojson.Safe.t, Error.t) result
 
 val product_json : Product.t -> Yojson.Safe.t
 val with_field : Yojson.Safe.t -> string * Yojson.Safe.t -> Yojson.Safe.t
-val day_json : Summary.day -> Yojson.Safe.t
+
+val day_json : ?goals:Goals.t -> Summary.day -> Yojson.Safe.t
+(** With [goals], each day carries its weekday or weekend calorie target. *)
+
 val range_json : Time.zone -> Date_range.t -> (string * Yojson.Safe.t) list
 val summary_json : Time.zone -> Date_range.t -> Service.summary -> Yojson.Safe.t
 

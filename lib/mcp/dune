@@ -5,6 +5,7 @@
   kcal_application
   kcal_domain
   kcal_kernel
+  kcal_ui_pages
   base
   ptime
   yojson

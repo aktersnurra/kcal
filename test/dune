@@ -108,7 +108,7 @@
 (test
  (name test_mcp)
  (modules test_mcp test_support)
- (libraries alcotest sqlite3 yojson kcal base logs ptime uri)
+ (libraries alcotest sqlite3 yojson kcal kcal_ui_pages base logs ptime uri)
  (deps ../migrations/001_ledger.sql))
 
 (test
@@ -196,3 +196,39 @@
  (name test_https_transport)
  (modules test_https_transport)
  (libraries alcotest kcal base eio eio.mock eio_main))
+
+(test
+ (name test_ui_pages)
+ (modules test_ui_pages embed_pages_fixture)
+ (libraries alcotest kcal_ui_pages))
+
+; The page generator run on a script holding text that would end or
+; reinterpret an inline script.
+
+(rule
+ (target embed_pages_fixture.ml)
+ (deps
+  (:shell ../ui/shell.html)
+  (:hostile embed_pages_hostile.js))
+ (action
+  (with-stdout-to
+   %{target}
+   (run %{exe:../tools/embed_pages.exe} %{shell} hostile %{hostile}))))
+
+(test
+ (name test_ui_core)
+ (modules test_ui_core)
+ (libraries alcotest hegel kcal_ui_core yojson)
+ (preprocess
+  (pps ppx_hegel_test)))
+
+(test
+ (name test_ui_contract)
+ (modules test_ui_contract test_support)
+ (libraries alcotest sqlite3 kcal kcal_ui_core base ptime yojson)
+ (deps ../migrations/001_ledger.sql))
+
+(test
+ (name test_ui_kit)
+ (modules test_ui_kit)
+ (libraries alcotest kcal_ui_core kcal_ui_kit vdom.base))

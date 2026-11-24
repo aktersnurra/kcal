@@ -1,2 +1,7 @@
 (executable
- (name embed_migrations))
+ (name embed_migrations)
+ (modules embed_migrations))
+
+(executable
+ (name embed_pages)
+ (modules embed_pages))

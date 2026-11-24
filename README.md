@@ -19,6 +19,8 @@ dune runtest
 dune build @fmt   # needs ocamlformat 0.29.0 (opam install --deps-only --with-dev-setup .)
 ```
 
+`dune build @all` also compiles the MCP App pages to JavaScript with js_of_ocaml and embeds them in the binary; no Node.js toolchain is involved.
+
 ## Running
 
 ```sh
@@ -47,12 +49,14 @@ Migrations are forward-only and run when the database is opened. The database us
   - `infrastructure/` — token encryption (`Secret`) and the Withings API client (`Withings`), behind the transport the edge supplies
   - `store/` — SQLite: `Sqlite_db` (the connection and shared query helpers) under one `Store_*` module per aggregate, gathered by `Store_sqlite`, plus migrations and search queries
   - `application/` — `Service` and the Withings OAuth, sync and integration flows
-  - `mcp/` — MCP argument parsing, JSON, schemas and dispatch; may not use `store/`
+  - `ui_pages/` — the MCP App pages as strings, generated at build time from `ui/` by `tools/embed_pages.ml`
+  - `mcp/` — MCP argument parsing, JSON, schemas, resources and dispatch; may not use `store/`
   - `edge/` — HTTPS, OIDC, auth, the Withings transport, config, logging and the HTTP adapter; may not use `store/`
 
   `lib/dune` defines the `kcal` library, which re-exports all seven for `bin/` and `test/`.
 - `bin/kcal.ml` — CLI entry points (`serve`, `migrate`, `sync-withings`)
 - `migrations/` — forward-only SQL migrations
+- `ui/` — the MCP App pages, in OCaml compiled with js_of_ocaml and rendered with [vdom](https://github.com/LexiFi/ocaml-vdom); see [MCP App](#mcp-app)
 - `test/` — Alcotest suites; the store and HTTP layers are tested against real SQLite
 
 Domain logic is kept free of I/O: the Withings HTTP transport is injected as a record of functions (`Withings.request`), so the client is tested without a network.
@@ -105,7 +109,7 @@ For example, save `Whey 100` with `basis: "40 g"`, `basis_quantity: 40`, `basis_
 
 Aggregate tools avoid client-side arithmetic over raw records:
 
-- `get_daily_series(from_date, to_date?, timezone?)` — one row per calendar date in a range (up to 366 days, oldest first): `date`, `meal_count`, summed `calories_kcal`, `protein_g`, `carbs_g`, `fat_g`, plus `weigh_in_count` and `mean_weight_kg`, with the range and timezone echoed back. On a day with no meals, `meal_count` is 0 and the intake fields are `null`: nothing logged means unknown, not zero. `carbs_g`/`fat_g` are also `null` when no meal that day recorded that macro, and `mean_weight_kg` is `null` without a weigh-in. This is the time series of intake against weight.
+- `get_daily_series(from_date, to_date?, timezone?)` — one row per calendar date in a range (up to 366 days, oldest first): `date`, `calorie_target_kcal` (that day's weekday or weekend target, `null` without goals), `meal_count`, summed `calories_kcal`, `protein_g`, `carbs_g`, `fat_g`, plus `weigh_in_count` and `mean_weight_kg`, with the range and timezone echoed back. On a day with no meals, `meal_count` is 0 and the intake fields are `null`: nothing logged means unknown, not zero. `carbs_g`/`fat_g` are also `null` when no meal that day recorded that macro, and `mean_weight_kg` is `null` without a weigh-in. This is the time series of intake against weight.
 - `get_summary(from_date, to_date?, timezone?)` — over a range, with the same fields for the equally long `previous_period` just before it:
   - `avg_calories_kcal` / `avg_protein_g` over the `logged_day_count` days with a meal (of `day_count`), in whole kcal and to 0.1 g;
   - with goals set: `calorie_target` gives `days_at_or_under` each day's weekday or weekend target and `avg_vs_target_kcal` in whole kcal (negative is under); `protein_target` gives `days_at_or_over`; `eating_window` gives `days_within`, the logged days whose meals all fell in the window; `target_weight` gives `target_kg`, `remaining_kg` and `weeks_to_target` at the current slope (`null` unless the trend heads toward it);
@@ -115,6 +119,36 @@ Aggregate tools avoid client-side arithmetic over raw records:
 Both take an optional `timezone` that defines where calendar days begin and end: a fixed UTC offset such as `+02:00`, or an IANA name from a built-in table of European zones with EU summer time (e.g. `Europe/Stockholm`). It defaults to the goals' timezone, else UTC. There is no tz database dependency, so other IANA names are rejected.
 
 Every argument mistake comes back as a tool result with `isError: true` and an explanation that names the field and the fix, rather than a bare JSON-RPC "Invalid params": an unknown field (with the likely intended one, e.g. `kcal` → `calories_kcal`, and the allowed list), a missing or mistyped field, a malformed timestamp, id, date or limit, an unsupported timezone (listing the supported ones), a reversed or over-long range, an out-of-range value such as negative protein, or a product logged by quantity without a structured basis. Omitted `arguments` are treated as an empty object. Only a malformed JSON-RPC envelope is a protocol error.
+
+## MCP App
+
+kcal is also an [MCP App](https://github.com/modelcontextprotocol/ext-apps): hosts that support the `io.modelcontextprotocol/ui` extension render an interactive page beside a tool's result; other hosts ignore it and see the same results as before.
+
+| Page | Resource | Opened by | What it shows | Actions |
+| --- | --- | --- | --- | --- |
+| Today | `ui://kcal/today` | `get_context` | kcal left against today's target, protein, the eating window counting down, the weight trend and target, the last 7 days and implied maintenance | log a weight (`record_weight`) |
+| Meal | `ui://kcal/meal` | `record_meal`, `get_meal`, `update_meal`, `add_meal_item`, `update_meal_item`, `delete_meal_item` | the meal's items with their estimates, rough estimates and edit history | remove an item (`delete_meal_item`), delete the meal (`delete_meal`) |
+| Trends | `ui://kcal/trends` | `get_daily_series`, `query_weights` | daily calories against each day's target and the weight line, or the weigh-ins with their chart | remove a weigh-in (`delete_weight`) |
+
+Those tools carry `_meta.ui.resourceUri`; `resources/list` and `resources/read` serve the pages as `text/html;profile=mcp-app`. Each page is one self-contained HTML document with its script inline, so it needs no network access in the host's sandbox. Pages act only through the existing tools, with the user's own token and scopes, and after each action tell the model what changed with `ui/update-model-context`. Destructive actions ask for a second press, and a page sends one call at a time.
+
+Code:
+
+- `ui/core/` — pure page logic, native and tested with Alcotest and Hegel: decoding tool results, the host protocol session (`Ui_session`), actions (`Ui_action`), chart geometry, and each page's `update` returning effects
+- `ui/bridge/` — the browser side: `postMessage` to the host, host theme and CSS variables, size reporting, timers
+- `ui/kit/` — shared view components (action button, meter, stat, notices); `ui/shell.html` holds the styles, built on the host's CSS variables with light and dark fallbacks
+- `ui/today/`, `ui/meal/`, `ui/trends/` — one js_of_ocaml executable per page
+- `ui/dev/` — a fake host for working on pages without Claude
+
+To try a page in a browser:
+
+```sh
+dune build @ui/dev/harness
+python3 -m http.server 8791 --bind 127.0.0.1 --directory _build/default/ui/dev
+# open http://127.0.0.1:8791/host.html?fixture=today
+```
+
+Fixtures are in `ui/dev/fixtures.js` (`today`, `today-empty`, `meal`, `series`, `series-empty`, `weights`, `weights-empty`, `failure`); `&dark=1` switches the host theme and `&fail=1` makes every tool call fail. The harness logs each message between the page and the host to the browser console.
 
 ## Withings
 

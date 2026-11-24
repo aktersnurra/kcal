@@ -1,0 +1,33 @@
+; A stand-in host for trying pages in a browser: dune build @ui/dev/harness,
+; then serve _build/default/ui/dev over HTTP and open host.html. Not embedded.
+
+(rule
+ (alias harness)
+ (target today.html)
+ (deps ../shell.html ../today/today.bc.js)
+ (action
+  (with-stdout-to
+   %{target}
+   (run %{exe:../../tools/embed_pages.exe} --html %{deps}))))
+
+(rule
+ (alias harness)
+ (target trends.html)
+ (deps ../shell.html ../trends/trends.bc.js)
+ (action
+  (with-stdout-to
+   %{target}
+   (run %{exe:../../tools/embed_pages.exe} --html %{deps}))))
+
+(rule
+ (alias harness)
+ (target meal.html)
+ (deps ../shell.html ../meal/meal.bc.js)
+ (action
+  (with-stdout-to
+   %{target}
+   (run %{exe:../../tools/embed_pages.exe} --html %{deps}))))
+
+(alias
+ (name harness)
+ (deps host.html fixtures.js))

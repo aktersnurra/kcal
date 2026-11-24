@@ -168,11 +168,15 @@ let float_json value = `Float value
 
 (* One row per local date.  Unlogged days keep meal_count 0 but report null
    intake, since nothing logged means unknown, not zero. *)
-let day_json (day : Summary.day) =
+let day_json ?goals (day : Summary.day) =
   let meals = day.meals and weight = day.weight in
   `Assoc
     [
       ("date", `String (Date.to_string day.date));
+      ( "calorie_target_kcal",
+        json_option
+          (fun goals -> `Int (Goals.calorie_target_on goals day.date :> int))
+          goals );
       ( "meal_count",
         `Int
           (Option.value_map ~default:0

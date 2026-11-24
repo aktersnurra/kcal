@@ -1,0 +1,6 @@
+; Shared page components. Plain vdom, so they render natively in tests.
+
+(library
+ (name kcal_ui_kit)
+ (wrapped false)
+ (libraries kcal_ui_core vdom.base))

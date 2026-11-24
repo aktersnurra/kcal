@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>kcal page harness</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 0; display: grid;
+         grid-template-columns: minmax(360px, 640px) 1fr; height: 100vh; }
+  main { padding: 16px; overflow: auto; background: #e9e7e2; }
+  main.dark { background: #111; }
+  iframe { width: 100%; border: 1px dashed #999; background: transparent; display: block; }
+  aside { border-left: 1px solid #ccc; display: grid; grid-template-rows: auto 1fr; }
+  form { padding: 12px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+         border-bottom: 1px solid #ccc; }
+  #log { margin: 0; padding: 12px; overflow: auto; font: 12px/1.4 ui-monospace, monospace;
+         white-space: pre-wrap; }
+  .in { color: #0a6; } .out { color: #06c; }
+</style>
+</head>
+<body>
+<main id="stage"><iframe id="view" sandbox="allow-scripts"></iframe></main>
+<aside>
+  <form id="controls">
+    <label>Fixture <select name="fixture"></select></label>
+    <label><input type="checkbox" name="dark"> Dark</label>
+    <label><input type="checkbox" name="hostStyles"> Host styles</label>
+    <label><input type="checkbox" name="failCalls"> Fail tool calls</label>
+    <button type="button" id="reload">Reload</button>
+    <button type="button" id="toggleTheme">Change theme live</button>
+  </form>
+  <pre id="log"></pre>
+</aside>
+<script src="fixtures.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const form = document.getElementById("controls");
+const frame = document.getElementById("view");
+const logView = document.getElementById("log");
+for (const name of Object.keys(fixtures)) form.fixture.add(new Option(name, name));
+form.fixture.value = params.get("fixture") || "meal";
+form.dark.checked = params.get("dark") === "1";
+form.hostStyles.checked = params.get("hostStyles") === "1";
+form.failCalls.checked = params.get("fail") === "1";
+
+const log = (direction, message) => {
+  const line = document.createElement("div");
+  line.className = direction;
+  line.textContent = (direction === "in" ? "page → host  " : "host → page  ") + JSON.stringify(message);
+  logView.prepend(line);
+  console.log("[harness]", direction, JSON.stringify(message));
+};
+const send = (message) => { log("out", message); frame.contentWindow.postMessage(message, "*"); };
+
+const hostStyles = () => form.hostStyles.checked
+  ? { variables: { "--color-background-primary": form.dark.checked ? "#262624" : "#faf9f5",
+                   "--color-text-primary": form.dark.checked ? "#f5f4ee" : "#141413",
+                   "--font-sans": "Georgia, serif" } }
+  : undefined;
+const hostContext = () => ({
+  theme: form.dark.checked ? "dark" : "light", styles: hostStyles(),
+  timeZone: "Europe/Stockholm", locale: "en-GB", platform: "web",
+  safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
+});
+
+// What the fake server answers to the page's tool calls.
+const answer = (name, args) => {
+  if (form.failCalls.checked)
+    return { content: [{ type: "text", text: `${name} failed: not found` }], isError: true };
+  const fixture = fixtures[form.fixture.value];
+  if (name === "delete_meal") return { content: [], structuredContent: { deleted: true } };
+  if (name === "delete_meal_item") {
+    const meal = structuredClone(fixture.result);
+    meal.items = meal.items.filter((item) => item.id !== args.id);
+    meal.calories_kcal = meal.items.reduce((sum, item) => sum + item.calories_kcal, 0);
+    fixture.result = meal;
+    return { content: [], structuredContent: meal };
+  }
+  if (name === "record_weight")
+    return { content: [], structuredContent: { id: "w9", measured_at: new Date().toISOString(),
+      weight_kg: args.weight_kg, source: "manual", created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString() } };
+  if (name === "delete_weight") return { content: [], structuredContent: { deleted: true } };
+  return { content: [{ type: "text", text: `harness has no answer for ${name}` }], isError: true };
+};
+
+const toolResult = () => {
+  const fixture = fixtures[form.fixture.value];
+  return fixture.error
+    ? { content: [{ type: "text", text: fixture.error }], isError: true }
+    : { content: [{ type: "text", text: JSON.stringify(fixture.result) }],
+        structuredContent: fixture.result };
+};
+
+window.addEventListener("message", (event) => {
+  if (event.source !== frame.contentWindow) return;
+  const message = event.data;
+  log("in", message);
+  switch (message.method) {
+    case "ui/initialize":
+      send({ jsonrpc: "2.0", id: message.id, result: {
+        protocolVersion: "2026-01-26", hostInfo: { name: "kcal-harness", version: "1" },
+        hostCapabilities: { serverTools: {} }, hostContext: hostContext() } });
+      break;
+    case "ui/notifications/initialized":
+      send({ jsonrpc: "2.0", method: "ui/notifications/tool-input",
+             params: { arguments: {} } });
+      setTimeout(() => send({ jsonrpc: "2.0", method: "ui/notifications/tool-result",
+                              params: toolResult() }), 400);
+      break;
+    case "ui/notifications/size-changed":
+      frame.style.height = message.params.height + "px";
+      break;
+    case "tools/call":
+      setTimeout(() => send({ jsonrpc: "2.0", id: message.id,
+        result: answer(message.params.name, message.params.arguments) }), 700);
+      break;
+    case "ui/update-model-context":
+      send({ jsonrpc: "2.0", id: message.id, result: {} });
+      break;
+  }
+});
+
+const load = () => {
+  logView.textContent = "";
+  document.getElementById("stage").className = form.dark.checked ? "dark" : "";
+  frame.src = fixtures[form.fixture.value].page + ".html";
+};
+document.getElementById("reload").onclick = load;
+form.fixture.onchange = load;
+document.getElementById("toggleTheme").onclick = () => {
+  form.dark.checked = !form.dark.checked;
+  document.getElementById("stage").className = form.dark.checked ? "dark" : "";
+  send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed",
+         params: { theme: form.dark.checked ? "dark" : "light", styles: hostStyles() } });
+};
+load();
+</script>
+</body>
+</html>

@@ -326,12 +326,76 @@ let correction_properties =
       boolean;
   ]
 
-let tool ?description name input_schema =
+(* MCP Apps pages: each a ui:// resource that a host renders in place of the
+   JSON result of the tools that link it. *)
+type page = { uri : string; name : string; description : string; html : string }
+
+let page_mime_type = "text/html;profile=mcp-app"
+
+let today_page =
+  {
+    uri = "ui://kcal/today";
+    name = "Today";
+    description =
+      "Today's intake against target, the eating window, the last 7 days and \
+       the weight trend.";
+    html = Ui_pages.today;
+  }
+
+let trends_page =
+  {
+    uri = "ui://kcal/trends";
+    name = "Trends";
+    description = "Daily intake against target, and weight over time.";
+    html = Ui_pages.trends;
+  }
+
+let meal_page =
+  {
+    uri = "ui://kcal/meal";
+    name = "Meal";
+    description = "One meal: its items, totals and revisions.";
+    html = Ui_pages.meal;
+  }
+
+let pages = [ today_page; trends_page; meal_page ]
+
+let resources =
+  List.map pages ~f:(fun page ->
+      `Assoc
+        [
+          ("uri", `String page.uri);
+          ("name", `String page.name);
+          ("description", `String page.description);
+          ("mimeType", `String page_mime_type);
+        ])
+
+let read_resource uri =
+  List.find pages ~f:(fun page -> String.equal page.uri uri)
+  |> Option.map ~f:(fun page ->
+      `Assoc
+        [
+          ("uri", `String page.uri);
+          ("mimeType", `String page_mime_type);
+          ("text", `String page.html);
+        ])
+
+let tool ?description ?page name input_schema =
   let fields = [ ("name", `String name); ("inputSchema", input_schema) ] in
-  `Assoc
-    (match description with
+  let fields =
+    match description with
     | None -> fields
-    | Some text -> fields @ [ ("description", `String text) ])
+    | Some text -> fields @ [ ("description", `String text) ]
+  in
+  `Assoc
+    (match page with
+    | None -> fields
+    | Some page ->
+        fields
+        @ [
+            ( "_meta",
+              `Assoc [ ("ui", `Assoc [ ("resourceUri", `String page.uri) ]) ] );
+          ])
 
 let withings_tools =
   [
@@ -351,7 +415,7 @@ let withings_tools =
 
 let tools =
   [
-    tool "get_context"
+    tool "get_context" ~page:today_page
       ~description:
         "Start here. One call with the user's goals, today's intake against \
          today's weekday or weekend target (remaining_kcal, \
@@ -397,12 +461,12 @@ let tools =
          listed under skipped and left alone. Use only when the earlier values \
          were wrong; a changed recipe should leave old meals alone."
       (schema correction_properties [ "product_id"; "reason" ]);
-    tool "record_meal"
+    tool "record_meal" ~page:meal_page
       ~description:
         "Record a meal: one occasion of eating with one or more items. The \
          meal's calories and macros are the sums of its items."
       (schema record_meal_properties [ "items" ]);
-    tool "get_meal"
+    tool "get_meal" ~page:meal_page
       ~description:
         "Fetch a meal by id, with each item's revisions: earlier versions of \
          its estimate, when it changed and why."
@@ -415,7 +479,7 @@ let tools =
          get_daily_series or get_summary. Both aggregate server-side instead \
          of requiring client-side summation."
       (schema meal_query_properties []);
-    tool "update_meal"
+    tool "update_meal" ~page:meal_page
       ~description:
         "Change when a meal was eaten or its label; give at least one, and \
          omitted fields are left unchanged. To change what was eaten, use the \
@@ -425,11 +489,12 @@ let tools =
          [ "id" ]);
     tool "delete_meal" ~description:"Delete a meal and its items."
       (schema id_properties [ "id" ]);
-    tool "add_meal_item" ~description:"Add something eaten to an existing meal."
+    tool "add_meal_item" ~page:meal_page
+      ~description:"Add something eaten to an existing meal."
       (schema
          [ property "meal_id" "The meal's id." string; item_property ]
          [ "meal_id"; "item" ]);
-    tool "update_meal_item"
+    tool "update_meal_item" ~page:meal_page
       ~description:
         "Correct an item's estimate; give at least one field. Omitted fields \
          are left unchanged, and null clears an optional one. The previous \
@@ -437,7 +502,7 @@ let tools =
          product, give quantity to change the amount; changing calories or a \
          macro by hand detaches the item from its product."
       (schema item_update_properties [ "id" ]);
-    tool "delete_meal_item"
+    tool "delete_meal_item" ~page:meal_page
       ~description:
         "Remove an item from its meal. A meal keeps at least one item; delete \
          the meal instead. A removed item and its revisions are no longer \
@@ -445,13 +510,15 @@ let tools =
       (schema
          [ property "id" "The item's id, from the meal's items." string ]
          [ "id" ]);
-    tool "get_daily_series"
+    tool "get_daily_series" ~page:trends_page
       ~description:
-        "One row (date, meal_count, calories_kcal, protein_g, carbs_g, fat_g, \
-         weigh_in_count, mean_weight_kg) for every calendar date in a range, \
-         oldest first, including days with no meals or weigh-ins; on those, \
-         intake fields are null (unknown, not zero). Use it to see intake \
-         against weight over time instead of paging query_meals/query_weights."
+        "One row (date, calorie_target_kcal, meal_count, calories_kcal, \
+         protein_g, carbs_g, fat_g, weigh_in_count, mean_weight_kg) for every \
+         calendar date in a range, oldest first, including days with no meals \
+         or weigh-ins; on those, intake fields are null (unknown, not zero). \
+         calorie_target_kcal is the day's weekday or weekend target, null \
+         without goals. Use it to see intake against weight over time instead \
+         of paging query_meals/query_weights."
       (schema range_properties [ "from_date" ]);
     tool "get_summary"
       ~description:
@@ -475,7 +542,7 @@ let tools =
       (schema weight_properties [ "weight_kg" ]);
     tool "get_weight" ~description:"Fetch a single weigh-in by id."
       (schema id_properties [ "id" ]);
-    tool "query_weights"
+    tool "query_weights" ~page:trends_page
       ~description:
         "List weigh-ins, oldest first, optionally bounded by from/to. For the \
          current weight, prefer get_context; for weight over time, \

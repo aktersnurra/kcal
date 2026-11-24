@@ -42,6 +42,8 @@ depends: [
   "ptime"
   "uuidm"
   "logs"
+  "js_of_ocaml-compiler" {>= "6.0"}
+  "vdom" {>= "0.4"}
   "alcotest" {with-test}
   "hegel" {with-test & >= "0.25.0"}
   "ppx_hegel_test" {with-test & >= "0.25.0"}

@@ -1,0 +1,8 @@
+(executable
+ (name trends)
+ (modes js)
+ (libraries kcal_ui_core kcal_ui_bridge kcal_ui_kit vdom vdom.base yojson)
+ (js_of_ocaml
+  (flags ())
+  (compilation_mode whole_program)
+  (sourcemap no)))

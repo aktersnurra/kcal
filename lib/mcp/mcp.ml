@@ -150,11 +150,14 @@ let run ?withings service (identity : Identity.t) ~now request =
         (Service.delete_weigh_in service ~user weight_id)
   | Get_daily_series { zone; range } ->
       let* series = Service.daily_series service ~user ~zone ~range in
+      let* goals = Service.goals service ~user in
       Ok
         (Mcp_json.text_result
            (`Assoc
               (Mcp_json.range_json zone range
-              @ [ ("days", `List (List.map ~f:Mcp_json.day_json series)) ])))
+              @ [
+                  ("days", `List (List.map ~f:(Mcp_json.day_json ?goals) series));
+                ])))
   | Get_summary { zone; range } ->
       let* summary = Service.summary service ~user ~zone ~range in
       Ok (Mcp_json.text_result (Mcp_json.summary_json zone range summary))
@@ -197,6 +200,7 @@ let invalid_params ~id ~field ~reason =
 
 let stateless_protocol_version = "2026-07-28"
 let legacy_protocol_version = "2025-03-26"
+let capabilities = `Assoc [ ("tools", `Assoc []); ("resources", `Assoc []) ]
 
 let discover_result =
   Mcp_json.cacheable
@@ -206,7 +210,7 @@ let discover_result =
           [
             `String stateless_protocol_version; `String legacy_protocol_version;
           ] );
-      ("capabilities", `Assoc [ ("tools", `Assoc []) ]);
+      ("capabilities", capabilities);
       ( "_meta",
         `Assoc
           [
@@ -361,7 +365,7 @@ let handle ?withings ~service ~identity request =
                    (`Assoc
                       [
                         ("protocolVersion", `String legacy_protocol_version);
-                        ("capabilities", `Assoc [ ("tools", `Assoc []) ]);
+                        ("capabilities", capabilities);
                         ( "serverInfo",
                           `Assoc
                             [
@@ -384,6 +388,40 @@ let handle ?withings ~service ~identity request =
           Ok
             (response ~id:request_id
                (Mcp_json.cacheable [ ("tools", `List Mcp_schema.tools) ]))
+      | Some (`String "resources/list") when valid_request ->
+          Ok
+            (response ~id:request_id
+               (Mcp_json.cacheable
+                  [ ("resources", `List Mcp_schema.resources) ]))
+      | Some (`String "resources/read") when valid_request -> (
+          match List.Assoc.find fields ~equal:String.equal "params" with
+          | Some (`Assoc params) -> (
+              match List.Assoc.find params ~equal:String.equal "uri" with
+              | Some (`String uri) -> (
+                  match Mcp_schema.read_resource uri with
+                  | Some content ->
+                      Ok
+                        (response ~id:request_id
+                           (Mcp_json.cacheable
+                              [ ("contents", `List [ content ]) ]))
+                  | None ->
+                      Ok
+                        (invalid_params ~id:request_id ~field:"params.uri"
+                           ~reason:
+                             "is not a kcal resource: use a uri from \
+                              resources/list"))
+              | Some _ ->
+                  Ok
+                    (invalid_params ~id:request_id ~field:"params.uri"
+                       ~reason:"must be a string: a uri from resources/list")
+              | None ->
+                  Ok
+                    (invalid_params ~id:request_id ~field:"params.uri"
+                       ~reason:"is required: a uri from resources/list"))
+          | _ ->
+              Ok
+                (invalid_params ~id:request_id ~field:"params"
+                   ~reason:"must be an object with uri"))
       | Some (`String "tools/call") when valid_request -> (
           let params = List.Assoc.find fields ~equal:String.equal "params" in
           let find name =

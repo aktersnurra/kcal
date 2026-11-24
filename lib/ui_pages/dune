@@ -1,0 +1,25 @@
+; The MCP App pages (ui/), each one self-contained HTML document.
+
+(library
+ (name kcal_ui_pages)
+ (wrapped false))
+
+(rule
+ (target ui_pages.ml)
+ (deps
+  (:shell ../../ui/shell.html)
+  (:today ../../ui/today/today.bc.js)
+  (:trends ../../ui/trends/trends.bc.js)
+  (:meal ../../ui/meal/meal.bc.js))
+ (action
+  (with-stdout-to
+   %{target}
+   (run
+    %{exe:../../tools/embed_pages.exe}
+    %{shell}
+    today
+    %{today}
+    trends
+    %{trends}
+    meal
+    %{meal}))))

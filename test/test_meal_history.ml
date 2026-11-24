@@ -953,12 +953,45 @@ let test_recent_products_in_context () =
             (field "id" recent)
       | _ -> Alcotest.fail "expected one recent product")
 
+(* Each day of a series carries that day's target, so a chart can draw it. *)
+let test_daily_series_targets () =
+  with_service (fun service user ->
+      let targets () =
+        match
+          field "days"
+            (payload service user "get_daily_series"
+               [
+                 ("from_date", `String "2026-07-10");
+                 ("to_date", `String "2026-07-13");
+               ])
+        with
+        | `List days -> List.map days ~f:(field "calorie_target_kcal")
+        | _ -> Alcotest.fail "expected days"
+      in
+      Alcotest.(check (list json))
+        "null without goals"
+        [ `Null; `Null; `Null; `Null ]
+        (targets ());
+      ignore
+        (payload service user "set_goals"
+           [
+             ("timezone", `String "UTC");
+             ("weekday_calorie_target_kcal", `Int 1750);
+             ("weekend_calorie_target_kcal", `Int 1950);
+           ]);
+      Alcotest.(check (list json))
+        "Friday to Monday"
+        [ `Int 1750; `Int 1950; `Int 1950; `Int 1750 ]
+        (targets ()))
+
 let () =
   Alcotest.run "meal history"
     [
       ( "history",
         [
           Alcotest.test_case "idempotency key" `Quick test_idempotency_key;
+          Alcotest.test_case "daily series carries each day's target" `Quick
+            test_daily_series_targets;
           Alcotest.test_case "a meal has items" `Quick test_a_meal_has_items;
           Alcotest.test_case "idempotency replays only the same request" `Quick
             test_idempotency_replays_only_the_same_request;

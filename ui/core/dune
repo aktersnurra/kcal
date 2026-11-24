@@ -1,0 +1,8 @@
+; Page logic that needs no browser: decoding tool results into view models,
+; formatting and chart geometry. Native too, so it is tested against the
+; server's own results. Stdlib and yojson only, to keep page bundles small.
+
+(library
+ (name kcal_ui_core)
+ (wrapped false)
+ (libraries yojson))

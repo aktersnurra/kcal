@@ -1208,6 +1208,163 @@ let test_tool_list_is_exact () =
         ]
         names)
 
+(* MCP Apps: the pages are ui:// resources, and the tools that open one say
+   which. *)
+
+let app_mime_type = "text/html;profile=mcp-app"
+
+let pages =
+  [
+    ("ui://kcal/today", Ui_pages.today);
+    ("ui://kcal/trends", Ui_pages.trends);
+    ("ui://kcal/meal", Ui_pages.meal);
+  ]
+
+let handle_anonymous store user request =
+  Mcp.handle ~service:(Service.make ~store) ~identity:(identity user []) request
+
+let result_fields = function
+  | Ok (`Assoc fields) -> (
+      match List.Assoc.find fields ~equal:String.equal "result" with
+      | Some (`Assoc result) -> result
+      | _ -> Alcotest.fail "no result")
+  | _ -> Alcotest.fail "no response"
+
+let objects = function
+  | `List values ->
+      List.map values ~f:(function
+        | `Assoc fields -> fields
+        | _ -> Alcotest.fail "expected an object")
+  | _ -> Alcotest.fail "expected a list"
+
+let declares_resources result =
+  match List.Assoc.find result ~equal:String.equal "capabilities" with
+  | Some (`Assoc capabilities) ->
+      List.Assoc.mem capabilities ~equal:String.equal "resources"
+  | _ -> false
+
+let test_discovery_declares_resources () =
+  Test_support.with_store (fun store user ->
+      Alcotest.(check bool)
+        "server/discover" true
+        (declares_resources
+           (result_fields
+              (handle_anonymous store user (envelope "server/discover"))));
+      Alcotest.(check bool)
+        "initialize" true
+        (declares_resources
+           (result_fields
+              (handle_anonymous store user
+                 (envelope
+                    ~params:
+                      (`Assoc [ ("protocolVersion", `String "2025-03-26") ])
+                    "initialize")))))
+
+let test_resources_list_names_each_page () =
+  Test_support.with_store (fun store user ->
+      let result =
+        result_fields (handle_anonymous store user (envelope "resources/list"))
+      in
+      let resources = objects (field "resources" result) in
+      Alcotest.(check (list string))
+        "uris" (List.map pages ~f:fst)
+        (List.map resources ~f:(fun resource ->
+             match field "uri" resource with
+             | `String uri -> uri
+             | _ -> Alcotest.fail "uri not a string"));
+      List.iter resources ~f:(fun resource ->
+          Alcotest.check json "mime type" (`String app_mime_type)
+            (field "mimeType" resource);
+          List.iter [ "name"; "description" ] ~f:(fun name ->
+              match field name resource with
+              | `String value when not (String.is_empty value) -> ()
+              | _ -> Alcotest.fail (name ^ " missing or blank")));
+      Alcotest.check json "cache scope" (`String "public")
+        (field "cacheScope" result))
+
+let test_resources_read_serves_each_page () =
+  Test_support.with_store (fun store user ->
+      List.iter pages ~f:(fun (uri, html) ->
+          let result =
+            result_fields
+              (handle_anonymous store user
+                 (envelope
+                    ~params:(`Assoc [ ("uri", `String uri) ])
+                    "resources/read"))
+          in
+          match objects (field "contents" result) with
+          | [ content ] ->
+              Alcotest.check json (uri ^ " uri") (`String uri)
+                (field "uri" content);
+              Alcotest.check json (uri ^ " mime type") (`String app_mime_type)
+                (field "mimeType" content);
+              Alcotest.check json (uri ^ " html") (`String html)
+                (field "text" content)
+          | _ -> Alcotest.fail (uri ^ ": expected one content")))
+
+let test_resources_read_names_a_bad_uri () =
+  Test_support.with_store (fun store user ->
+      let check name params expected_field =
+        let response =
+          handle_anonymous store user (envelope ?params "resources/read")
+        in
+        Alcotest.(check bool)
+          (name ^ ": -32602") true
+          (response_has_error_code (-32602) response);
+        match error_data response with
+        | Some (`Assoc data) -> (
+            Alcotest.check json (name ^ ": field") (`String expected_field)
+              (field "field" data);
+            match field "reason" data with
+            | `String reason when not (String.is_empty reason) -> ()
+            | _ -> Alcotest.fail (name ^ ": no reason"))
+        | _ -> Alcotest.fail (name ^ ": no error data")
+      in
+      check "without params" None "params";
+      check "without a uri" (Some (`Assoc [])) "params.uri";
+      check "uri not a string" (Some (`Assoc [ ("uri", `Int 1) ])) "params.uri";
+      check "unknown uri"
+        (Some (`Assoc [ ("uri", `String "ui://kcal/missing") ]))
+        "params.uri")
+
+let test_opening_tools_link_their_page () =
+  Test_support.with_store (fun store user ->
+      let tools =
+        objects
+          (field "tools"
+             (result_fields
+                (handle_anonymous store user (envelope "tools/list"))))
+      in
+      let links =
+        List.filter_map tools ~f:(fun tool ->
+            match List.Assoc.find tool ~equal:String.equal "_meta" with
+            | None -> None
+            | Some meta -> (
+                match (field "name" tool, meta) with
+                | `String name, `Assoc meta -> (
+                    match field "ui" meta with
+                    | `Assoc ui -> (
+                        match field "resourceUri" ui with
+                        | `String uri -> Some (name, uri)
+                        | _ -> Alcotest.fail (name ^ ": resourceUri"))
+                    | _ -> Alcotest.fail (name ^ ": _meta.ui"))
+                | _ -> Alcotest.fail "tool name or _meta"))
+      in
+      Alcotest.(check (list (pair string string)))
+        "opening tools"
+        [
+          ("get_context", "ui://kcal/today");
+          ("record_meal", "ui://kcal/meal");
+          ("get_meal", "ui://kcal/meal");
+          ("update_meal", "ui://kcal/meal");
+          ("add_meal_item", "ui://kcal/meal");
+          ("update_meal_item", "ui://kcal/meal");
+          ("delete_meal_item", "ui://kcal/meal");
+          ("get_daily_series", "ui://kcal/trends");
+          ("query_weights", "ui://kcal/trends");
+        ]
+        links)
+
 let product_arguments =
   [
     ("name", `String "Whey 100");
@@ -1660,5 +1817,18 @@ let () =
             test_modern_results_include_required_metadata;
           Alcotest.test_case "lists approved tools" `Quick
             test_tool_list_is_exact;
+        ] );
+      ( "apps",
+        [
+          Alcotest.test_case "discovery declares resources" `Quick
+            test_discovery_declares_resources;
+          Alcotest.test_case "resources/list names each page" `Quick
+            test_resources_list_names_each_page;
+          Alcotest.test_case "resources/read serves each page" `Quick
+            test_resources_read_serves_each_page;
+          Alcotest.test_case "resources/read names a bad uri" `Quick
+            test_resources_read_names_a_bad_uri;
+          Alcotest.test_case "opening tools link their page" `Quick
+            test_opening_tools_link_their_page;
         ] );
     ]

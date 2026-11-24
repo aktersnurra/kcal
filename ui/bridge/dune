@@ -1,0 +1,8 @@
+; The browser side of the host conversation: postMessage, size reporting and
+; the host's theme. All protocol logic lives in Ui_session (ui/core).
+
+(library
+ (name kcal_ui_bridge)
+ (wrapped false)
+ (modes byte)
+ (libraries kcal_ui_core ojs vdom yojson))

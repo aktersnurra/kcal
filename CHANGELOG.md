@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-08 — MCP App: Today, Meal and Trends pages
+
+- kcal is an MCP App (`io.modelcontextprotocol/ui`, 2026-01-26): `resources/list` and `resources/read` serve three `ui://kcal/…` pages as `text/html;profile=mcp-app`, and nine tools carry `_meta.ui.resourceUri`. Hosts without the extension are unaffected.
+- Today (from `get_context`): kcal left and protein against today's targets, a live eating-window countdown, the weight trend and target, the last 7 days and implied maintenance, and a field to log a weight.
+- Meal (from `record_meal`, `get_meal` and the meal edit tools): items with their estimates, rough-estimate markers and edit history; in edit mode, remove an item or delete the meal.
+- Trends (from `get_daily_series` and `query_weights`): daily calories against each day's target and the daily mean weight as charts, or the weigh-ins with a chart and, in edit mode, removal.
+- Pages act only through existing tools, ask for a second press before deleting, send one call at a time, and tell the model what changed with `ui/update-model-context`. They follow the host's theme and CSS variables and report their size.
+- `get_daily_series` days carry `calorie_target_kcal`, the day's weekday or weekend target (`null` without goals).
+- The pages are OCaml compiled with js_of_ocaml and rendered with vdom (Bonsai needs OCaml < 5.2), embedded in the binary by `tools/embed_pages.ml`. New dependencies: `js_of_ocaml-compiler` and `vdom`, both pure OCaml. Each page is about 180 KB; a test holds them under 300 KB.
+- Page logic lives in `ui/core`, tested natively (60 tests including Hegel properties for the host session and chart geometry); `test_ui_contract` decodes real tool results through the pages' decoders. `ui/dev` is a fake host for trying pages in a browser.
+- Verified on Linux with OCaml 5.5.1 and in headless Chrome against the fake host. Not yet run: a real Claude conversation, the OCaml 5.2.0 CI build, and the FreeBSD build.
+
 ## 2026-11-11 — Follow-up fixes: outages, races, health, clearing fields
 
 - While the identity provider is down, the "using JWKS that expired" warning is logged once per outage instead of on every request; recovery is logged at info.
