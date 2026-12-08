@@ -120,6 +120,9 @@ Every argument mistake comes back as a tool result with `isError: true` and an e
 
 Set `WITHINGS_CLIENT_ID`, `WITHINGS_CLIENT_SECRET`, and `KCAL_TOKEN_ENCRYPTION_KEY` to enable Withings in `kcal serve`; `kcal sync-withings` requires all three. The encryption key is exactly 64 hexadecimal characters (32 bytes); keep it secret and stable, since it encrypts access and refresh tokens at rest.
 
+If you use `pass`, the entries are `withings/client_id` for `WITHINGS_CLIENT_ID`
+and `withings/client_secret` for `WITHINGS_CLIENT_SECRET`.
+
 Configure the Withings callback URL as `$KCAL_PUBLIC_BASE_URL/withings/callback` and webhook URL as `$KCAL_PUBLIC_BASE_URL/withings/webhook`. OAuth requests only `user.metrics`. Credentials are never returned in MCP or HTTP responses. The webhook is unauthenticated, so it answers `200` for connected and unknown accounts alike and runs at most one sync per connection at a time; notifications that arrive during a sync are folded into one further run.
 
 Invoke this command periodically to reconcile connected accounts:
