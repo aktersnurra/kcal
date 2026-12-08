@@ -39,7 +39,11 @@ type notification =
   | Host_context_changed of Host_context.t
   | Other_notification of string
 
-type request = Resource_teardown | Other_request of string
+type request =
+  | Resource_teardown
+  | Tools_list  (** The model asks for the tools the page offers. *)
+  | Tools_call of string  (** The model calls one by name. *)
+  | Other_request of string
 
 type incoming =
   | Response of { id : Yojson.Safe.t; result : (Yojson.Safe.t, string) result }

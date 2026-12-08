@@ -5,6 +5,7 @@ let pages =
     ("today", Ui_pages.today);
     ("trends", Ui_pages.trends);
     ("meal", Ui_pages.meal);
+    ("weight", Ui_pages.weight);
   ]
 
 let count_occurrences ~needle haystack =

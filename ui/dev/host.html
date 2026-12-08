@@ -6,9 +6,14 @@
 <style>
   body { font: 14px/1.4 system-ui, sans-serif; margin: 0; display: grid;
          grid-template-columns: minmax(360px, 640px) 1fr; height: 100vh; }
-  main { padding: 16px; overflow: auto; background: #e9e7e2; }
-  main.dark { background: #111; }
-  iframe { width: 100%; border: 1px dashed #999; background: transparent; display: block; }
+  /* Claude's conversation background, which a transparent page shows through. */
+  main { padding: 16px; overflow: auto; background: #faf9f5; }
+  main.dark { background: #262624; }
+  /* The card Claude draws when the page asks for a border. */
+  iframe { width: 100%; display: block; border: 0.5px solid rgba(31, 30, 29, 0.15);
+           border-radius: 12px; background: #ffffff; }
+  main.dark iframe { border-color: rgba(222, 220, 209, 0.15); background: #30302e;
+                     color-scheme: dark; }
   aside { border-left: 1px solid #ccc; display: grid; grid-template-rows: auto 1fr; }
   form { padding: 12px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
          border-bottom: 1px solid #ccc; }
@@ -27,6 +32,8 @@
     <label><input type="checkbox" name="failCalls"> Fail tool calls</label>
     <button type="button" id="reload">Reload</button>
     <button type="button" id="toggleTheme">Change theme live</button>
+    <button type="button" id="claudeEdit">Claude: correct item, refresh</button>
+    <button type="button" id="claudeDelete">Claude: delete meal, refresh</button>
   </form>
   <pre id="log"></pre>
 </aside>
@@ -51,10 +58,22 @@ const log = (direction, message) => {
 };
 const send = (message) => { log("out", message); frame.contentWindow.postMessage(message, "*"); };
 
+// Claude's own style tokens (claude.com MCP Apps design guidelines).
+const claudeTokens = {
+  light: { "--color-background-primary": "#ffffff", "--color-background-secondary": "#f5f4ed",
+           "--color-text-primary": "#141413", "--color-text-secondary": "#3d3d3a",
+           "--color-text-tertiary": "#73726c", "--color-border-tertiary": "rgba(31, 30, 29, 0.15)",
+           "--color-text-danger": "#7f2c28" },
+  dark: { "--color-background-primary": "#30302e", "--color-background-secondary": "#262624",
+          "--color-text-primary": "#faf9f5", "--color-text-secondary": "#c2c0b6",
+          "--color-text-tertiary": "#9c9a92", "--color-border-tertiary": "rgba(222, 220, 209, 0.15)",
+          "--color-text-danger": "#ee8884" },
+};
+// &serif=1 sends a serif with old-style figures, as some Claude settings do.
 const hostStyles = () => form.hostStyles.checked
-  ? { variables: { "--color-background-primary": form.dark.checked ? "#262624" : "#faf9f5",
-                   "--color-text-primary": form.dark.checked ? "#f5f4ee" : "#141413",
-                   "--font-sans": "Georgia, serif" } }
+  ? { variables: { ...claudeTokens[form.dark.checked ? "dark" : "light"],
+                   "--font-sans": params.get("serif") === "1" ? "Georgia, serif"
+                                                             : "Anthropic Sans, sans-serif" } }
   : undefined;
 const hostContext = () => ({
   theme: form.dark.checked ? "dark" : "light", styles: hostStyles(),
@@ -75,10 +94,12 @@ const answer = (name, args) => {
     fixture.result = meal;
     return { content: [], structuredContent: meal };
   }
-  if (name === "record_weight")
-    return { content: [], structuredContent: { id: "w9", measured_at: new Date().toISOString(),
-      weight_kg: args.weight_kg, source: "manual", created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString() } };
+  if (name === "get_meal")
+    return fixture.deleted
+      ? { content: [{ type: "text", text: "record not found" }], isError: true }
+      : { content: [], structuredContent: fixture.result };
+  if (name === "get_context" && fixture.day)
+    return { content: [], structuredContent: fixtures[fixture.day].result };
   if (name === "delete_weight") return { content: [], structuredContent: { deleted: true } };
   return { content: [{ type: "text", text: `harness has no answer for ${name}` }], isError: true };
 };
@@ -119,6 +140,23 @@ window.addEventListener("message", (event) => {
       break;
   }
 });
+
+// Claude's side of a card tool: list the card's tools, then call one.
+let claudeCalls = 0;
+const asClaude = (change) => {
+  change(fixtures[form.fixture.value]);
+  send({ jsonrpc: "2.0", id: `claude-${++claudeCalls}`, method: "tools/list", params: {} });
+  send({ jsonrpc: "2.0", id: `claude-${++claudeCalls}`, method: "tools/call",
+         params: { name: "refresh", arguments: {} } });
+};
+document.getElementById("claudeEdit").onclick = () => asClaude((fixture) => {
+  const meal = structuredClone(fixture.result);
+  meal.items[0].calories_kcal += 100;
+  meal.items[0].description += " (corrected)";
+  meal.calories_kcal += 100;
+  fixture.result = meal;
+});
+document.getElementById("claudeDelete").onclick = () => asClaude((fixture) => { fixture.deleted = true; });
 
 const load = () => {
   logView.textContent = "";

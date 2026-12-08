@@ -10,7 +10,8 @@
   (:shell ../../ui/shell.html)
   (:today ../../ui/today/today.bc.js)
   (:trends ../../ui/trends/trends.bc.js)
-  (:meal ../../ui/meal/meal.bc.js))
+  (:meal ../../ui/meal/meal.bc.js)
+  (:weight ../../ui/weight/weight.bc.js))
  (action
   (with-stdout-to
    %{target}
@@ -22,4 +23,6 @@
     trends
     %{trends}
     meal
-    %{meal}))))
+    %{meal}
+    weight
+    %{weight}))))

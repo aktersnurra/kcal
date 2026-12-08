@@ -2,8 +2,11 @@ module Host_context = Ui_protocol.Host_context
 
 (* What a request we sent is waiting for. *)
 type 'tag pending = Initialize | Tool_call of 'tag | Model_context
+type app_tool = { name : string; title : string; description : string }
+type app_call = Yojson.Safe.t
 
 type 'tag t = {
+  tools : app_tool list;
   ready : bool;
   next_id : int;
   pending : (int * 'tag pending) list;
@@ -18,6 +21,7 @@ type 'tag event =
   | Context_changed of Host_context.t
   | Call_finished of 'tag * Yojson.Safe.t
   | Call_failed of 'tag * string
+  | App_tool_called of app_call * string
   | Teardown
   | Protocol_error of string
 
@@ -50,9 +54,10 @@ let reply_error id ~code message =
       ("error", `Assoc [ ("code", `Int code); ("message", `String message) ]);
     ]
 
-let start ~name ~version =
+let start ~tools ~name ~version =
   let session =
     {
+      tools;
       ready = false;
       next_id = 1;
       pending = [];
@@ -68,12 +73,46 @@ let start ~name ~version =
                `Assoc [ ("name", `String name); ("version", `String version) ]
              );
              ( "appCapabilities",
-               `Assoc [ ("availableDisplayModes", `List [ `String "inline" ]) ]
+               `Assoc
+                 (("availableDisplayModes", `List [ `String "inline" ])
+                 ::
+                 (if tools = [] then []
+                  else [ ("tools", `Assoc [ ("listChanged", `Bool false) ]) ]))
              );
              ("protocolVersion", `String protocol_version);
            ])
   in
   (session, [ initialize ])
+
+let tool_result ~text ~is_error =
+  `Assoc
+    [
+      ( "content",
+        `List [ `Assoc [ ("type", `String "text"); ("text", `String text) ] ] );
+      ("isError", `Bool is_error);
+    ]
+
+let answer call ~text ~is_error = reply call (tool_result ~text ~is_error)
+
+let tool_list tools =
+  `Assoc
+    [
+      ( "tools",
+        `List
+          (List.map
+             (fun tool ->
+               `Assoc
+                 [
+                   ("name", `String tool.name);
+                   ("title", `String tool.title);
+                   ("description", `String tool.description);
+                   ( "inputSchema",
+                     `Assoc
+                       [ ("type", `String "object"); ("properties", `Assoc []) ]
+                   );
+                 ])
+             tools) );
+    ]
 
 let is_ready session = session.ready
 let host_context session = session.host_context
@@ -167,6 +206,19 @@ let receive session message =
   | Ok (Response { id; result }) -> respond session id result
   | Ok (Request { id; request = Resource_teardown }) ->
       (session, [ reply id (`Assoc []) ], [ Teardown ])
+  | Ok (Request { id; request = Tools_list }) ->
+      (session, [ reply id (tool_list session.tools) ], [])
+  | Ok (Request { id; request = Tools_call name }) ->
+      if List.exists (fun tool -> String.equal tool.name name) session.tools
+      then (session, [], [ App_tool_called (id, name) ])
+      else
+        ( session,
+          [
+            reply id
+              (tool_result ~is_error:true
+                 ~text:("This card has no tool named " ^ name ^ "."));
+          ],
+          [] )
   | Ok (Request { id; request = Other_request method_ }) ->
       ( session,
         [ reply_error id ~code:(-32601) ("Method not found: " ^ method_) ],

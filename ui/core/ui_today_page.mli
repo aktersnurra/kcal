@@ -1,30 +1,23 @@
-(** The Today page's behaviour, without effects. *)
+(** The Today page's behaviour, without effects: it shows the day and keeps the
+    eating window's countdown current. Opened by [record_meal], it loads the day
+    itself and shows the meal as just logged. *)
 
-type tag = Record_weight
+type tag = Load_day
 type phase = Waiting | Showing of Ui_today.t | Unavailable of string
-
-type logged = { id : string; weight_kg : float; measured_at : float }
-(** A weight the user logged on this page, newer than the context's. *)
 
 type model = {
   phase : phase;
+  logged : Ui_meal.meal option;  (** The meal the page was opened for. *)
   clock : float option;  (** The browser's clock, once it has ticked. *)
-  weight_input : string;
-  input_error : string option;
-  recording : Ui_action.t;
-  logged : logged option;
 }
 
 type msg =
   | Host of tag Ui_session.event
   | Tick of float  (** The browser's clock, in Unix seconds. *)
-  | Weight_input of string
-  | Submit_weight
 
 type effect_ =
-  | Call_tool of tag * string * Yojson.Safe.t
-  | Tell_model of string
   | Tick_after of int  (** Send [Tick] with the clock after this many ms. *)
+  | Call_tool of tag * string * Yojson.Safe.t
 
 val tick_ms : int
 val init : model

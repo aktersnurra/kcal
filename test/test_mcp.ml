@@ -822,6 +822,30 @@ let test_range_tools_explain_bad_arguments () =
                    ("weekend_calorie_target_kcal", `Int 1950);
                  ]))))
 
+(* The Weight card colours the change against the target weight. *)
+let test_query_weights_carries_the_target_weight () =
+  Test_support.with_store (fun store user ->
+      let service = Service.make ~store in
+      let target () =
+        field "target_weight_kg"
+          (structured_content
+             (Mcp.handle ~service ~identity:(read_identity user)
+                (call "query_weights" (`Assoc []))))
+      in
+      Alcotest.check json "null without goals" `Null (target ());
+      ignore
+        (Mcp.handle ~service
+           ~identity:(identity user [ "ledger:write" ])
+           (call "set_goals"
+              (`Assoc
+                 [
+                   ("timezone", `String "UTC");
+                   ("weekday_calorie_target_kcal", `Int 2000);
+                   ("weekend_calorie_target_kcal", `Int 2200);
+                   ("target_weight_kg", `Float 78.5);
+                 ])));
+      Alcotest.check json "the goal's target" (`Float 78.5) (target ()))
+
 let test_get_summary_reports_averages_targets_and_trend () =
   Test_support.with_store (fun store user ->
       let service = Service.make ~store in
@@ -1218,6 +1242,7 @@ let pages =
     ("ui://kcal/today", Ui_pages.today);
     ("ui://kcal/trends", Ui_pages.trends);
     ("ui://kcal/meal", Ui_pages.meal);
+    ("ui://kcal/weight", Ui_pages.weight);
   ]
 
 let handle_anonymous store user request =
@@ -1299,7 +1324,11 @@ let test_resources_read_serves_each_page () =
               Alcotest.check json (uri ^ " mime type") (`String app_mime_type)
                 (field "mimeType" content);
               Alcotest.check json (uri ^ " html") (`String html)
-                (field "text" content)
+                (field "text" content);
+              Alcotest.check json
+                (uri ^ " asks for the host border")
+                (`Assoc [ ("ui", `Assoc [ ("prefersBorder", `Bool true) ]) ])
+                (field "_meta" content)
           | _ -> Alcotest.fail (uri ^ ": expected one content")))
 
 let test_resources_read_names_a_bad_uri () =
@@ -1352,16 +1381,13 @@ let test_opening_tools_link_their_page () =
       in
       Alcotest.(check (list (pair string string)))
         "opening tools"
+        (* One card per question; corrections answer in text. *)
         [
           ("get_context", "ui://kcal/today");
-          ("record_meal", "ui://kcal/meal");
+          ("record_meal", "ui://kcal/today");
           ("get_meal", "ui://kcal/meal");
-          ("update_meal", "ui://kcal/meal");
-          ("add_meal_item", "ui://kcal/meal");
-          ("update_meal_item", "ui://kcal/meal");
-          ("delete_meal_item", "ui://kcal/meal");
           ("get_daily_series", "ui://kcal/trends");
-          ("query_weights", "ui://kcal/trends");
+          ("query_weights", "ui://kcal/weight");
         ]
         links)
 
@@ -1793,6 +1819,8 @@ let () =
             test_range_tools_explain_bad_arguments;
           Alcotest.test_case "get_summary reports averages, targets and trend"
             `Quick test_get_summary_reports_averages_targets_and_trend;
+          Alcotest.test_case "query_weights carries the target weight" `Quick
+            test_query_weights_carries_the_target_weight;
           Alcotest.test_case "get_context is empty without records" `Quick
             test_get_context_is_empty_without_records;
           Alcotest.test_case

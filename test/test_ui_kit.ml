@@ -18,47 +18,97 @@ let check_lacks name view fragment =
   if contains html ~fragment then
     Alcotest.failf "%s: %S in %s" name fragment html
 
-let button control =
-  Ui_kit.action_button ~kind:Destructive ~label:"Delete"
-    ~confirm_label:"Confirm delete" control ()
+let test_row () =
+  let row =
+    Ui_kit.row ~mark:"Just logged" ~tag:"Withings" ~figure:"80.9"
+      ~label:"Tue 8 Dec" ()
+  in
+  check_contains "figure first" row {|class="row-figure">80.9|};
+  check_contains "label" row ">Tue 8 Dec<";
+  check_contains "tag" row {|class="row-tag">Withings<|};
+  check_contains "mark" row {|title="Just logged"|};
+  let plain = Ui_kit.row ~figure:"62 / 140 g" ~label:"Protein" () in
+  check_lacks "no tag" plain "row-tag";
+  check_lacks "no mark" plain "row-mark";
+  (* A failed call shows under its row and is announced. *)
+  let failed, _ = Ui_action.press Destructive Ui_action.idle in
+  let failed, _ = Ui_action.press Destructive failed in
+  let failed = Ui_action.failed "Meal not found" failed in
+  let with_failure =
+    Ui_kit.row
+      ~below:(Ui_kit.action_failure failed)
+      ~figure:"300 kcal" ~label:"Oats" ()
+  in
+  check_contains "failure shown" with_failure "Meal not found";
+  check_contains "failure announced" with_failure {|role="alert"|}
 
-let test_button_follows_its_state () =
-  let idle = Ui_action.idle in
-  check_contains "idle label" (button idle) "Delete";
-  check_contains "idle enabled" (button idle) {|disabled="false"|};
-  let confirming, _ = Ui_action.press Destructive idle in
-  check_contains "confirm label" (button confirming) "Confirm delete";
-  check_contains "confirm class" (button confirming) "is-confirming";
-  let pending, _ = Ui_action.press Destructive confirming in
-  check_contains "pending spinner" (button pending) "spinner";
-  check_contains "pending busy" (button pending) {|aria-busy="true"|};
-  check_contains "pending disabled" (button pending) {|disabled="true"|};
-  let failed = Ui_action.failed "Meal not found" pending in
-  check_contains "failure shown" (button failed) "Meal not found";
-  check_contains "failure announced" (button failed) {|role="alert"|};
-  check_contains "retry label" (button failed) ">Delete<"
+let meter value = Ui_kit.meter ~label:"Calories" ~value ~target:2000. ()
 
 let test_meter_marks_over_target () =
-  let under =
-    Ui_kit.meter ~label:"Calories" ~value:900. ~target:2200. ~text:"900 / 2200"
-  in
+  let under = meter 900. in
   check_lacks "under" under "is-over";
-  check_contains "fill" under "0.4091";
-  let over =
-    Ui_kit.meter ~label:"Calories" ~value:2500. ~target:2200.
-      ~text:"2500 / 2200"
-  in
+  check_contains "fill" under "--fill:0.4500";
+  check_contains "a meter" under {|role="meter"|};
+  (* Over, like a day in Trends: the bar is what was eaten, blue up to the
+     target and red past it, with no track left over. *)
+  let over = meter 2200. in
   check_contains "over" over "is-over";
-  check_contains "fill capped" over "1.0000"
+  check_contains "target where it falls" over "--target:0.9091";
+  check_contains "full" over "--fill:1.0000";
+  check_lacks "no tick" over "meter-tick";
+  let far = meter 4000. in
+  check_contains "target halfway" far "--target:0.5000"
+
+let test_hero () =
+  let left = Ui_kit.hero ~figure:"1\u{202f}100" ~unit_:"kcal left" () in
+  check_contains "figure" left "1\u{202f}100";
+  check_contains "unit" left ">kcal left<";
+  check_lacks "no flag" left "hero-flag";
+  let over = Ui_kit.hero ~flag:"over" ~figure:"180" ~unit_:"kcal" () in
+  check_contains "flag" over {|class="hero-flag">over<|};
+  check_contains "the figure turns red" over {|class="hero-figure is-over"|};
+  check_lacks "only over" left "is-over";
+  let toward =
+    Ui_kit.hero ~aside:"\u{2212}1.8 kg" ~aside_tone:Good ~figure:"81.2"
+      ~unit_:"kg" ()
+  in
+  check_contains "good aside" toward {|class="hero-aside is-good"|};
+  check_lacks "plain aside" left "is-good"
+
+let test_text_button_icon () =
+  let edit = Ui_kit.text_button ~icon:Pencil ~label:"Edit" () in
+  check_contains "label" edit ">Edit<";
+  check_contains "icon" edit "<svg";
+  check_lacks "plain" (Ui_kit.text_button ~label:"Retry" ()) "<svg"
+
+let test_remove_button () =
+  let remove control =
+    Ui_kit.remove_button ~label:"Remove" ~subject:"Banana" control ()
+  in
+  let idle = remove Ui_action.idle in
+  check_contains "named for its row" idle {|aria-label="Remove Banana"|};
+  check_lacks "an icon, not a word" idle ">Remove<";
+  let confirming, _ = Ui_action.press Destructive Ui_action.idle in
+  (* Asking turns the bin into a red pill that says what the next press does. *)
+  check_contains "asks" (remove confirming) ">Remove<";
+  check_contains "announced as asking" (remove confirming)
+    {|aria-label="Confirm: Remove Banana"|};
+  check_lacks "no question mark" (remove confirming) "?";
+  check_contains "keeps the bin" (remove confirming) "<svg";
+  let pending, _ = Ui_action.press Destructive confirming in
+  check_contains "spins" (remove pending) "spinner";
+  check_contains "held" (remove pending) {|disabled="true"|}
 
 let () =
   Alcotest.run "ui_kit"
     [
       ( "kit",
         [
-          Alcotest.test_case "button follows its state" `Quick
-            test_button_follows_its_state;
+          Alcotest.test_case "row" `Quick test_row;
           Alcotest.test_case "meter marks over target" `Quick
             test_meter_marks_over_target;
+          Alcotest.test_case "hero" `Quick test_hero;
+          Alcotest.test_case "remove button" `Quick test_remove_button;
+          Alcotest.test_case "text button icon" `Quick test_text_button_icon;
         ] );
     ]

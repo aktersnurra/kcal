@@ -1,5 +1,3 @@
-let separator = " \u{00b7} "
-
 let months =
   [|
     "Jan";
@@ -29,78 +27,45 @@ let range_label ~from_date ~to_date =
 let logged days =
   List.filter_map (fun (day : Ui_trends.day) -> day.calories_kcal) days
 
-let days_headline days =
-  match logged days with
-  | [] -> "Nothing logged"
-  | kcal ->
-      let total = List.fold_left ( + ) 0 kcal in
-      Printf.sprintf "avg %d kcal"
-        (Float.to_int
-           (Float.round (float_of_int total /. float_of_int (List.length kcal))))
+let mean values =
+  float_of_int (List.fold_left ( + ) 0 values)
+  /. float_of_int (List.length values)
 
-let days_subline days =
-  let logged_count = List.length (logged days) in
-  let with_target =
+let average_kcal days =
+  match logged days with
+  | [] -> None
+  | kcal -> Some (Ui_format.thousands (Float.to_int (Float.round (mean kcal))))
+
+type gap = { kcal : string; over : bool }
+
+let target_gap days =
+  let gaps =
     List.filter_map
       (fun (day : Ui_trends.day) ->
         match (day.calories_kcal, day.calorie_target_kcal) with
-        | Some kcal, Some target -> Some (kcal <= target)
+        | Some kcal, Some target -> Some (kcal - target)
         | _ -> None)
       days
   in
-  let logged_line =
-    Printf.sprintf "%d of %d days logged" logged_count (List.length days)
-  in
-  match with_target with
-  | [] -> logged_line
-  | met ->
-      logged_line ^ separator
-      ^ Printf.sprintf "%d at or under target"
-          (List.length (List.filter Fun.id met))
-
-let latest weights =
-  List.fold_left (fun _ weigh_in -> Some weigh_in) None weights
-
-let weights_headline weights =
-  match latest weights with
-  | Some (weigh_in : Ui_trends.weigh_in) -> Ui_format.kg weigh_in.weight_kg
-  | None -> "No weigh-ins"
-
-let weights_subline weights =
-  match (weights, latest weights) with
-  | [ _ ], _ -> "1 weigh-in"
-  | (first : Ui_trends.weigh_in) :: _, Some last ->
-      Printf.sprintf "%s across %d weigh-ins"
-        (Ui_format.signed_kg (last.weight_kg -. first.weight_kg))
-        (List.length weights)
-  | _ -> "No weigh-ins"
-
-let source_label = function
-  | "withings" -> "Withings"
-  | "manual" -> "Manual"
-  | source -> String.capitalize_ascii source
-
-let deleted_weigh_in_context (weigh_in : Ui_trends.weigh_in) =
-  Printf.sprintf "The user deleted weigh-in %s (%s)." weigh_in.id
-    (Ui_format.kg weigh_in.weight_kg)
-
-let plot_width = 600.
+  match gaps with
+  | [] -> None
+  | gaps ->
+      let gap = Float.to_int (Float.round (mean gaps)) in
+      Some { kcal = Ui_format.thousands (abs gap); over = gap > 0 }
 
 type bar = {
   x : float;
-  y : float;
   width : float;
-  height : float;
+  track_top : float option;
+  fill_top : float option;
   over_target : bool;
 }
-
-type tick = { x1 : float; x2 : float; y : float }
 
 type calorie_chart = {
   height : float;
   top_kcal : int;
+  gridlines : (int * float) list;
   bars : bar list;
-  targets : tick list;
 }
 
 (* The highest day or target with 5% headroom, rounded up to 500 kcal. *)
@@ -117,117 +82,83 @@ let top_kcal days =
   max 500
     (Float.to_int (Float.ceil (float_of_int highest *. 1.05 /. step) *. step))
 
+let slot days = Ui_chart.plot_width /. float_of_int (List.length days)
+let centre days i = (float_of_int i +. 0.5) *. slot days
+
 let calorie_chart days =
   match logged days with
   | [] -> None
   | _ ->
       let height = 120. and top_kcal = top_kcal days in
-      let slot = plot_width /. float_of_int (List.length days) in
+      let slot = slot days in
+      let width = Float.min 48. (0.6 *. slot) in
       let y kcal =
         height -. (float_of_int kcal /. float_of_int top_kcal *. height)
       in
-      let bars =
-        List.concat
-          (List.mapi
-             (fun i (day : Ui_trends.day) ->
-               match day.calories_kcal with
-               | None -> []
-               | Some kcal ->
-                   [
-                     {
-                       x = (float_of_int i +. 0.2) *. slot;
-                       y = y kcal;
-                       width = 0.6 *. slot;
-                       height = height -. y kcal;
-                       over_target =
-                         (match day.calorie_target_kcal with
-                         | Some target -> kcal > target
-                         | None -> false);
-                     };
-                   ])
-             days)
-      and targets =
-        List.concat
-          (List.mapi
-             (fun i (day : Ui_trends.day) ->
-               match day.calorie_target_kcal with
-               | None -> []
-               | Some target ->
-                   [
-                     {
-                       x1 = (float_of_int i +. 0.1) *. slot;
-                       x2 = (float_of_int i +. 0.9) *. slot;
-                       y = y target;
-                     };
-                   ])
-             days)
+      let step = if top_kcal > 1000 then 1000 else 500 in
+      let gridlines =
+        List.init (top_kcal / step) (fun i ->
+            (top_kcal / step * step) - (i * step))
+        |> List.filter (fun kcal -> kcal > 0)
+        |> List.map (fun kcal -> (kcal, y kcal))
       in
-      Some { height; top_kcal; bars; targets }
+      let marks =
+        List.mapi
+          (fun i (day : Ui_trends.day) ->
+            let x = centre days i -. (width /. 2.) in
+            let over_target =
+              match (day.calories_kcal, day.calorie_target_kcal) with
+              | Some kcal, Some target -> kcal > target
+              | _ -> false
+            in
+            match (day.calories_kcal, day.calorie_target_kcal) with
+            | None, None -> None
+            | kcal, target ->
+                Some
+                  {
+                    x;
+                    width;
+                    track_top = Option.map y target;
+                    fill_top =
+                      Option.map
+                        (fun kcal ->
+                          match target with
+                          (* An overflow too thin to see would read as a
+                             glitch. *)
+                          | Some target when over_target ->
+                              Float.min (y kcal) (y target -. 3.)
+                          | _ -> y kcal)
+                        kcal;
+                    over_target;
+                  })
+          days
+      in
+      Some { height; top_kcal; gridlines; bars = List.filter_map Fun.id marks }
 
-type weight_chart = {
-  height : float;
-  low_kg : float;
-  high_kg : float;
-  points : (float * float) list;
-}
+let weekdays = [| "M"; "T"; "W"; "T"; "F"; "S"; "S" |]
 
-let weight_height = 96.
+(* 1970-01-01 was a Thursday. *)
+let weekday date =
+  Option.map
+    (fun seconds ->
+      let days = Float.to_int (Float.floor (seconds /. 86400.)) in
+      weekdays.((((days + 3) mod 7) + 7) mod 7))
+    (Ui_time.of_rfc3339 (date ^ "T00:00:00Z"))
 
-(* Weights are continuous: the line joins the readings there are. *)
-let weight_chart ~x readings =
-  match Ui_chart.domain (List.map snd readings) with
-  | None -> None
-  | Some ((low_kg, high_kg) as domain) ->
-      let y = Ui_chart.scale ~domain ~range:(weight_height, 0.) in
-      Some
-        {
-          height = weight_height;
-          low_kg;
-          high_kg;
-          points =
-            List.map
-              (fun (at, kg) -> (Ui_chart.apply x at, Ui_chart.apply y kg))
-              readings;
-        }
-
-let day_weight_chart days =
-  let readings =
-    List.concat
-      (List.mapi
-         (fun i (day : Ui_trends.day) ->
-           match day.mean_weight_kg with
-           | Some kg -> [ (float_of_int i +. 0.5, kg) ]
-           | None -> [])
-         days)
-  in
-  weight_chart
-    ~x:
-      (Ui_chart.scale
-         ~domain:(0., float_of_int (List.length days))
-         ~range:(0., plot_width))
-    readings
-
-let weigh_in_chart weights =
-  match (weights, latest weights) with
-  | (first : Ui_trends.weigh_in) :: _, Some last ->
-      let inset = 8. in
-      weight_chart
-        ~x:
-          (Ui_chart.scale
-             ~domain:(first.measured_at, last.measured_at)
-             ~range:(inset, plot_width -. inset))
-        (List.map
-           (fun (w : Ui_trends.weigh_in) -> (w.measured_at, w.weight_kg))
-           weights)
-  | _ -> None
-
-let point (x, y) = Printf.sprintf "%g %g" x y
-
-let line_path = function
-  | [] -> ""
-  | first :: rest ->
-      String.concat ""
-        (("M" ^ point first) :: List.map (fun p -> "L" ^ point p) rest)
-
-let dot_path points =
-  String.concat "" (List.map (fun p -> "M" ^ point p ^ "h0") points)
+let axis_labels days =
+  let count = List.length days in
+  if count <= 7 then
+    List.mapi
+      (fun i (day : Ui_trends.day) ->
+        ( centre days i,
+          Option.value (weekday day.date) ~default:"",
+          day.calories_kcal <> None ))
+      days
+  else
+    List.filter_map
+      (fun i ->
+        Option.map
+          (fun (day : Ui_trends.day) ->
+            (centre days i, date_label day.date, day.calories_kcal <> None))
+          (List.nth_opt days i))
+      (List.sort_uniq compare [ 0; count / 2; count - 1 ])

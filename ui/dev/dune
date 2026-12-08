@@ -28,6 +28,15 @@
    %{target}
    (run %{exe:../../tools/embed_pages.exe} --html %{deps}))))
 
+(rule
+ (alias harness)
+ (target weight.html)
+ (deps ../shell.html ../weight/weight.bc.js)
+ (action
+  (with-stdout-to
+   %{target}
+   (run %{exe:../../tools/embed_pages.exe} --html %{deps}))))
+
 (alias
  (name harness)
  (deps host.html fixtures.js))

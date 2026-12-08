@@ -1,27 +1,30 @@
 (** Text for the Today page. *)
 
-val headline : Ui_today.intake -> string
-(** ["1100 kcal left"], ["300 kcal over"], ["Target reached"], or without a
-    target ["900 kcal eaten"]. *)
+type hero = {
+  figure : string;  (** ["1 100"] *)
+  unit_ : string;  (** ["kcal left"], ["kcal"] or ["kcal eaten"] *)
+  flag : string option;  (** ["over"] when past the target. *)
+}
 
-val intake_line : Ui_today.intake -> string
-(** ["900 of 2000 kcal eaten"], ["Nothing logged today"], or without a target
-    ["2 meals logged"]. *)
+val hero : Ui_today.intake -> hero
+(** The day's one figure: what is left, how far over, or without a target what
+    was eaten. *)
 
-val window_is_open : now:float -> Ui_today.eating_window -> bool
-(** Whether the window is open now, by the browser's clock. *)
+val intake_aside : Ui_today.intake -> string option
+(** ["900 of 2 000 eaten"]; [None] without a target. *)
 
-val window_line : now:float -> Ui_today.eating_window -> string
-(** ["Window open · closes in 9 h"] or ["Fasting · opens in 3 h 20 min"]; once
-    that time has passed, ["Window closed"] or ["Window open"]. *)
+val protein_text : eaten:float -> target:float -> string
+(** ["62 / 140 g"], whole grams. *)
 
-val trend_line : Ui_today.weight_trend -> string
-val target_line : Ui_today.target_weight -> string
-val week_line : Ui_today.week -> string
-val maintenance_line : Ui_today.implied_maintenance -> string
+type window_row = {
+  label : string;  (** ["Window closes 20:00"] or ["Fasting until 12:00"] *)
+  value : string;  (** What is left of the phase: ["5 h"] *)
+  elapsed : float;  (** Share of this phase gone, 0 to 1. *)
+  from_ : string;  (** The phase's start, ["12:00"]. *)
+  until : string;  (** Its end. *)
+  is_open : bool;
+}
 
-val parse_weight : string -> (float, string) result
-(** Kilograms typed by the user; a decimal comma is accepted. *)
-
-val logged_weight_context : id:string -> weight_kg:float -> string
-(** What the model is told after the user logged a weight. *)
+val window_row : now:float -> Ui_today.eating_window -> window_row
+(** The eating window or the fast as it stands [now], rolled on past a phase the
+    context has not caught up with. *)

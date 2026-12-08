@@ -336,9 +336,7 @@ let today_page =
   {
     uri = "ui://kcal/today";
     name = "Today";
-    description =
-      "Today's intake against target, the eating window, the last 7 days and \
-       the weight trend.";
+    description = "Today's intake against target, and the eating window.";
     html = Ui_pages.today;
   }
 
@@ -346,7 +344,7 @@ let trends_page =
   {
     uri = "ui://kcal/trends";
     name = "Trends";
-    description = "Daily intake against target, and weight over time.";
+    description = "Daily intake against target, and daily weight.";
     html = Ui_pages.trends;
   }
 
@@ -358,7 +356,15 @@ let meal_page =
     html = Ui_pages.meal;
   }
 
-let pages = [ today_page; trends_page; meal_page ]
+let weight_page =
+  {
+    uri = "ui://kcal/weight";
+    name = "Weight";
+    description = "Weigh-ins over time, against the goal's target weight.";
+    html = Ui_pages.weight;
+  }
+
+let pages = [ today_page; trends_page; meal_page; weight_page ]
 
 let resources =
   List.map pages ~f:(fun page ->
@@ -378,6 +384,8 @@ let read_resource uri =
           ("uri", `String page.uri);
           ("mimeType", `String page_mime_type);
           ("text", `String page.html);
+          (* Claude draws its own thin border around the card. *)
+          ("_meta", `Assoc [ ("ui", `Assoc [ ("prefersBorder", `Bool true) ]) ]);
         ])
 
 let tool ?description ?page name input_schema =
@@ -412,6 +420,10 @@ let withings_tools =
     tool "disconnect_withings"
       ~description:"Unlink the connected Withings account." (schema [] []);
   ]
+
+(* Claude learns of a card's refresh tool only while the card is open. *)
+let refresh_open_card =
+  " If a meal card is open, call its refresh tool afterwards."
 
 let tools =
   [
@@ -461,7 +473,7 @@ let tools =
          listed under skipped and left alone. Use only when the earlier values \
          were wrong; a changed recipe should leave old meals alone."
       (schema correction_properties [ "product_id"; "reason" ]);
-    tool "record_meal" ~page:meal_page
+    tool "record_meal" ~page:today_page
       ~description:
         "Record a meal: one occasion of eating with one or more items. The \
          meal's calories and macros are the sums of its items."
@@ -469,7 +481,9 @@ let tools =
     tool "get_meal" ~page:meal_page
       ~description:
         "Fetch a meal by id, with each item's revisions: earlier versions of \
-         its estimate, when it changed and why."
+         its estimate, when it changed and why. The meal card this opens \
+         offers a refresh tool; call it after changing the meal so the card \
+         shows the change."
       (schema id_properties [ "id" ]);
     tool "query_meals"
       ~description:
@@ -479,34 +493,37 @@ let tools =
          get_daily_series or get_summary. Both aggregate server-side instead \
          of requiring client-side summation."
       (schema meal_query_properties []);
-    tool "update_meal" ~page:meal_page
+    tool "update_meal"
       ~description:
-        "Change when a meal was eaten or its label; give at least one, and \
-         omitted fields are left unchanged. To change what was eaten, use the \
-         item tools."
+        ("Change when a meal was eaten or its label; give at least one, and \
+          omitted fields are left unchanged. To change what was eaten, use the \
+          item tools." ^ refresh_open_card)
       (schema
          (id_properties @ [ eaten_at_property; clearable label_property ])
          [ "id" ]);
-    tool "delete_meal" ~description:"Delete a meal and its items."
+    tool "delete_meal"
+      ~description:("Delete a meal and its items." ^ refresh_open_card)
       (schema id_properties [ "id" ]);
-    tool "add_meal_item" ~page:meal_page
-      ~description:"Add something eaten to an existing meal."
+    tool "add_meal_item"
+      ~description:
+        ("Add something eaten to an existing meal." ^ refresh_open_card)
       (schema
          [ property "meal_id" "The meal's id." string; item_property ]
          [ "meal_id"; "item" ]);
-    tool "update_meal_item" ~page:meal_page
+    tool "update_meal_item"
       ~description:
-        "Correct an item's estimate; give at least one field. Omitted fields \
-         are left unchanged, and null clears an optional one. The previous \
-         values are kept as a revision with the reason. For an item from a \
-         product, give quantity to change the amount; changing calories or a \
-         macro by hand detaches the item from its product."
+        ("Correct an item's estimate; give at least one field. Omitted fields \
+          are left unchanged, and null clears an optional one. The previous \
+          values are kept as a revision with the reason. For an item from a \
+          product, give quantity to change the amount; changing calories or a \
+          macro by hand detaches the item from its product." ^ refresh_open_card
+        )
       (schema item_update_properties [ "id" ]);
-    tool "delete_meal_item" ~page:meal_page
+    tool "delete_meal_item"
       ~description:
-        "Remove an item from its meal. A meal keeps at least one item; delete \
-         the meal instead. A removed item and its revisions are no longer \
-         returned."
+        ("Remove an item from its meal. A meal keeps at least one item; delete \
+          the meal instead. A removed item and its revisions are no longer \
+          returned." ^ refresh_open_card)
       (schema
          [ property "id" "The item's id, from the meal's items." string ]
          [ "id" ]);
@@ -542,12 +559,12 @@ let tools =
       (schema weight_properties [ "weight_kg" ]);
     tool "get_weight" ~description:"Fetch a single weigh-in by id."
       (schema id_properties [ "id" ]);
-    tool "query_weights" ~page:trends_page
+    tool "query_weights" ~page:weight_page
       ~description:
-        "List weigh-ins, oldest first, optionally bounded by from/to. For the \
-         current weight, prefer get_context; for weight over time, \
-         get_daily_series (daily mean weight) or get_summary (trend and \
-         slope)."
+        "List weigh-ins, oldest first, optionally bounded by from/to, with the \
+         goal's target_weight_kg (null without one). For the current weight, \
+         prefer get_context; for weight over time, get_daily_series (daily \
+         mean weight) or get_summary (trend and slope)."
       (schema query_properties []);
     tool "update_weight"
       ~description:

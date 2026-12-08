@@ -128,7 +128,11 @@ type notification =
   | Host_context_changed of Host_context.t
   | Other_notification of string
 
-type request = Resource_teardown | Other_request of string
+type request =
+  | Resource_teardown
+  | Tools_list  (** The model asks for the tools the page offers. *)
+  | Tools_call of string  (** The model calls one by name. *)
+  | Other_request of string
 
 type incoming =
   | Response of { id : Yojson.Safe.t; result : (Yojson.Safe.t, string) result }
@@ -168,10 +172,15 @@ let decode json =
     | Some method_, None ->
         Result.map (fun n -> Notification n) (notification method_ json)
     | Some method_, Some id ->
-        let request =
+        let* request =
           match method_ with
-          | "ui/resource-teardown" -> Resource_teardown
-          | other -> Other_request other
+          | "ui/resource-teardown" -> Ok Resource_teardown
+          | "tools/list" -> Ok Tools_list
+          | "tools/call" ->
+              Result.map
+                (fun name -> Tools_call name)
+                (params (field "name" string) json)
+          | other -> Ok (Other_request other)
         in
         Ok (Request { id; request })
     | None, Some id -> (

@@ -118,8 +118,8 @@ let receive bridge data =
           bridge.on_event event)
         events
 
-let start ~name ~version ~on_event =
-  let session, outgoing = Ui_session.start ~name ~version in
+let start ~tools ~name ~version ~on_event =
+  let session, outgoing = Ui_session.start ~tools ~name ~version in
   let bridge = { session; on_event; parent = global "parent" } in
   ignore
     (Ojs.call Ojs.global "addEventListener"
@@ -140,6 +140,9 @@ let call_tool bridge tag ~name ~arguments =
   bridge.session <- session;
   post bridge request
 
+let answer bridge call ~text ~is_error =
+  post bridge (Ui_session.answer call ~text ~is_error)
+
 let update_model_context bridge ~text =
   let session, request = Ui_session.update_model_context bridge.session ~text in
   bridge.session <- session;
@@ -150,17 +153,22 @@ let after ~milliseconds f =
     (Ojs.call Ojs.global "setTimeout"
        [| Ojs.fun_to_js 1 (fun _ -> f ()); Ojs.int_to_js milliseconds |])
 
-let local_time ?time_zone ?locale seconds =
+let format_date ~with_time ?time_zone ?locale seconds =
   let format time_zone =
     let options =
       Ojs.obj
-        ([|
-           ("weekday", Ojs.string_to_js "short");
-           ("day", Ojs.string_to_js "numeric");
-           ("month", Ojs.string_to_js "short");
-           ("hour", Ojs.string_to_js "2-digit");
-           ("minute", Ojs.string_to_js "2-digit");
-         |]
+        (Array.append
+           [|
+             ("weekday", Ojs.string_to_js "short");
+             ("day", Ojs.string_to_js "numeric");
+             ("month", Ojs.string_to_js "short");
+           |]
+           (if with_time then
+              [|
+                ("hour", Ojs.string_to_js "2-digit");
+                ("minute", Ojs.string_to_js "2-digit");
+              |]
+            else [||])
         |> Array.append
              (match time_zone with
              | Some zone -> [| ("timeZone", Ojs.string_to_js zone) |]
@@ -184,4 +192,6 @@ let local_time ?time_zone ?locale seconds =
   (* Intl rejects a zone it does not know with a RangeError. *)
   try format time_zone with _ -> format None
 
+let local_time = format_date ~with_time:true
+let local_date = format_date ~with_time:false
 let now () = Ojs.float_of_js (Ojs.call (global "Date") "now" [||]) /. 1000.

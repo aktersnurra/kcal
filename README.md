@@ -97,7 +97,7 @@ A meal is an occasion: when something was eaten (`eaten_at`) and an optional `la
 - `add_meal_item(meal_id, item)` adds something eaten; `delete_meal_item(id)` removes one, but a meal keeps at least one item. A removed item and its revisions are no longer returned.
 - `update_meal_item(id, …, quantity?, reason?)` corrects an item's estimate (at least one field) and keeps its previous values as a revision, with the optional reason. For an item from a product, `quantity` changes the amount: the item is rescaled from its own values and stays linked to the same version. Changing calories or a macro by hand detaches the product link, since the values no longer follow from the product.
 - `get_meal(id)` returns the meal with each item's `revisions`, oldest first: each has `revision`, `revised_at`, `reason` and the `previous` values, including the original estimate and its `estimate_source`, `confidence` and `notes`.
-- `query_meals(from?, to?, limit?, search?)` also accepts string or nonempty string-array search over item descriptions, estimate sources, and notes before date bounds and limit; a meal matches when any of its items does and ranks by its best item. Its output remains `{ "meals": [...] }`. `query_weights` does not accept search.
+- `query_meals(from?, to?, limit?, search?)` also accepts string or nonempty string-array search over item descriptions, estimate sources, and notes before date bounds and limit; a meal matches when any of its items does and ranks by its best item. Its output remains `{ "meals": [...] }`. `query_weights` does not accept search; it returns `{ "weights": [...], "target_weight_kg" }`, the goal's target weight or null.
 
 Search accepts a string or nonempty array of plain-text alternatives, scoped to the authenticated user. For example, `search_products({query: ["vassleprotein", "whey protein"], limit: 5})` or `query_meals({search: ["kyckling ris", "chicken rice"]})`. Words from all alternatives are OR-matched, independent of order; partial overlap is allowed. Duplicate words do not add weight or duplicate records. Results use FTS5 BM25 ascending, with stable ties by product name/id or meal eaten_at/id. Owner/date/deleted filters apply before the final limit. Product search matches name, basis, and source; meal search matches item description, estimate source, and notes.
 
@@ -126,18 +126,21 @@ kcal is also an [MCP App](https://github.com/modelcontextprotocol/ext-apps): hos
 
 | Page | Resource | Opened by | What it shows | Actions |
 | --- | --- | --- | --- | --- |
-| Today | `ui://kcal/today` | `get_context` | kcal left against today's target, protein, the eating window counting down, the weight trend and target, the last 7 days and implied maintenance | log a weight (`record_weight`) |
-| Meal | `ui://kcal/meal` | `record_meal`, `get_meal`, `update_meal`, `add_meal_item`, `update_meal_item`, `delete_meal_item` | the meal's items with their estimates, rough estimates and edit history | remove an item (`delete_meal_item`), delete the meal (`delete_meal`) |
-| Trends | `ui://kcal/trends` | `get_daily_series`, `query_weights` | daily calories against each day's target and the weight line, or the weigh-ins with their chart | remove a weigh-in (`delete_weight`) |
+| Today | `ui://kcal/today` | `get_context`, `record_meal` | kcal left against today's target, protein, and the eating window counting down; opened by `record_meal`, it loads the day (`get_context`) and lists the meal just logged | — |
+| Meal | `ui://kcal/meal` | `get_meal` | the meal's items, kept current: the card offers Claude a `refresh` tool | remove an item (`delete_meal_item`); the last item's removal deletes the meal (`delete_meal`) |
+| Trends | `ui://kcal/trends` | `get_daily_series` | daily calories against each day's target | — |
+| Weight | `ui://kcal/weight` | `query_weights` | the weigh-ins with their chart, and the change in blue when it heads for the target weight (`target_weight_kg` in the result), red when it heads away | remove a weigh-in (`delete_weight`) |
 
-Those tools carry `_meta.ui.resourceUri`; `resources/list` and `resources/read` serve the pages as `text/html;profile=mcp-app`. Each page is one self-contained HTML document with its script inline, so it needs no network access in the host's sandbox. Pages act only through the existing tools, with the user's own token and scopes, and after each action tell the model what changed with `ui/update-model-context`. Destructive actions ask for a second press, and a page sends one call at a time.
+Each page answers one question, and one request shows at most one card: logging a weight (`record_weight`) and corrections (`update_meal`, the item tools, `get_weight`, `update_weight`) answer in text. The tools in the table carry `_meta.ui.resourceUri`; `resources/list` and `resources/read` serve the pages as `text/html;profile=mcp-app`. Each page is one self-contained HTML document with its script inline, so it needs no network access in the host's sandbox. Pages act only through the existing tools, with the user's own token and scopes, and after each action tell the model what changed with `ui/update-model-context`. Destructive actions ask for a second press, and a page sends one call at a time.
+
+A card can't receive another tool's result, so the Meal card registers a tool of its own (MCP Apps view tools, `tools/list` and `tools/call` from host to page): after Claude changes a meal it calls the open card's `refresh`, and the card reads the meal again (`get_meal`) and answers with what it now shows, or that the meal was deleted. The meal tools' descriptions ask Claude to do this. Claude asks the user to approve the call unless they chose Always allow.
 
 Code:
 
 - `ui/core/` — pure page logic, native and tested with Alcotest and Hegel: decoding tool results, the host protocol session (`Ui_session`), actions (`Ui_action`), chart geometry, and each page's `update` returning effects
 - `ui/bridge/` — the browser side: `postMessage` to the host, host theme and CSS variables, size reporting, timers
-- `ui/kit/` — shared view components (action button, meter, stat, notices); `ui/shell.html` holds the styles, built on the host's CSS variables with light and dark fallbacks
-- `ui/today/`, `ui/meal/`, `ui/trends/` — one js_of_ocaml executable per page
+- `ui/kit/` — shared view components (hero, meter, row, buttons, charts, notices); `ui/shell.html` holds the styles, built on the host's CSS variables with light and dark fallbacks
+- `ui/today/`, `ui/meal/`, `ui/trends/`, `ui/weight/` — one js_of_ocaml executable per page
 - `ui/dev/` — a fake host for working on pages without Claude
 
 To try a page in a browser:
@@ -148,7 +151,7 @@ python3 -m http.server 8791 --bind 127.0.0.1 --directory _build/default/ui/dev
 # open http://127.0.0.1:8791/host.html?fixture=today
 ```
 
-Fixtures are in `ui/dev/fixtures.js` (`today`, `today-empty`, `meal`, `series`, `series-empty`, `weights`, `weights-empty`, `failure`); `&dark=1` switches the host theme and `&fail=1` makes every tool call fail. The harness logs each message between the page and the host to the browser console.
+Fixtures are in `ui/dev/fixtures.js` (`today`, `today-empty`, `meal`, `series`, `series-empty`, `weights`, `weights-empty`, `weight-logged`, `failure`); `&dark=1` switches the host theme and `&fail=1` makes every tool call fail. The harness logs each message between the page and the host to the browser console.
 
 ## Withings
 

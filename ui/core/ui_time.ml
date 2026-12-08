@@ -12,6 +12,36 @@ let days_from_civil ~year ~month ~day =
   in
   (era * 146097) + day_of_era - 719468
 
+(* The inverse of days_from_civil: the date [days] after 1970-01-01. *)
+let civil_from_days days =
+  let days = days + 719468 in
+  let era = (if days >= 0 then days else days - 146096) / 146097 in
+  let day_of_era = days - (era * 146097) in
+  let year_of_era =
+    (day_of_era - (day_of_era / 1460) + (day_of_era / 36524)
+   - (day_of_era / 146096))
+    / 365
+  in
+  let day_of_year =
+    day_of_era - ((365 * year_of_era) + (year_of_era / 4) - (year_of_era / 100))
+  in
+  let shifted_month = ((5 * day_of_year) + 2) / 153 in
+  let day = day_of_year - (((153 * shifted_month) + 2) / 5) + 1 in
+  let month =
+    if shifted_month < 10 then shifted_month + 3 else shifted_month - 9
+  in
+  let year = year_of_era + (era * 400) + if month <= 2 then 1 else 0 in
+  (year, month, day)
+
+let to_rfc3339 seconds =
+  let seconds = Float.to_int (Float.floor seconds) in
+  let in_day = ((seconds mod 86400) + 86400) mod 86400 in
+  let days = (seconds - in_day) / 86400 in
+  let year, month, day = civil_from_days days in
+  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ" year month day (in_day / 3600)
+    (in_day mod 3600 / 60)
+    (in_day mod 60)
+
 let days_in_month ~year ~month =
   match month with
   | 2 ->

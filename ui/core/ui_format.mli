@@ -3,6 +3,12 @@
 val kcal : int -> string
 (** ["1850 kcal"]. *)
 
+val thousands : int -> string
+(** ["1 100"]: digits grouped by threes with a narrow no-break space. *)
+
+val one_decimal : float -> string
+(** ["81.6"]: tenths, rounded half away from zero. *)
+
 val grams : float -> string
 (** To 0.1 g without a trailing zero: ["74.9 g"], ["80 g"]. *)
 

@@ -223,6 +223,13 @@
   (pps ppx_hegel_test)))
 
 (test
+ (name test_ui_weight)
+ (modules test_ui_weight)
+ (libraries alcotest hegel kcal_ui_core yojson)
+ (preprocess
+  (pps ppx_hegel_test)))
+
+(test
  (name test_ui_contract)
  (modules test_ui_contract test_support)
  (libraries alcotest sqlite3 kcal kcal_ui_core base ptime yojson)

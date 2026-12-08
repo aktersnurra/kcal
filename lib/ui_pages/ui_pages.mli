@@ -2,10 +2,13 @@
     served as a [ui://kcal/...] resource. *)
 
 val today : string
-(** Opened by [get_context]. *)
+(** Opened by [get_context] and [record_meal]. *)
 
 val trends : string
-(** Opened by [get_daily_series] and [query_weights]. *)
+(** Opened by [get_daily_series]. *)
 
 val meal : string
-(** Opened by [record_meal], [get_meal] and the meal edit tools. *)
+(** Opened by [get_meal]. *)
+
+val weight : string
+(** Opened by [query_weights]. *)

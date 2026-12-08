@@ -13,112 +13,71 @@ let local_time context seconds =
   Ui_bridge.local_time ?time_zone:context.Host_context.time_zone
     ?locale:context.locale seconds
 
-let item_row model (meal : Ui_meal.meal) index (item : Ui_meal.item) =
+(* In edit mode every item has a bin. A meal keeps at least one item, so the
+   last one's bin deletes the meal. *)
+let item_row model (meal : Ui_meal.meal) (item : Ui_meal.item) =
   let page = model.page in
-  let removable = page.editing && Page.can_remove_items meal in
-  let removal = Page.removal page item.id in
-  elt "li"
-    ~a:[ class_ "row"; style "--i" (string_of_int (min index 6)) ]
-    ([
-       div
-         ~a:[ class_ "row-main" ]
-         ([
-            elt "span"
-              ~a:[ class_ "row-title" ]
-              [ text item.estimate.description ];
-            elt "span"
-              ~a:[ class_ "row-value" ]
-              [ text (Ui_format.kcal item.estimate.calories_kcal) ];
-          ]
-         @
-         if removable then
-           [
-             Ui_kit.action_button
-               ~disabled:(Page.busy page && Ui_action.state removal <> Pending)
-               ~show_failure:false ~kind:Destructive ~label:"Remove"
-               ~confirm_label:"Confirm" removal (Page (Press_remove item.id));
-           ]
-         else []);
-       elt "p"
-         ~a:[ class_ "row-detail" ]
-         [ text (Ui_meal_view.item_detail item.estimate) ];
-     ]
-    @ Ui_kit.action_failure removal
-    @
-    match item.revisions with
-    | [] -> []
-    | revisions ->
-        [
-          elt "details"
-            ~a:[ class_ "revisions" ]
-            [
-              elt "summary" [ text "edited" ];
-              elt "ul"
-                (List.map
-                   (fun revision ->
-                     elt "li" [ text (Ui_meal_view.revision_text revision) ])
-                   (List.rev revisions));
-            ];
-        ])
+  let control, press =
+    if Page.can_remove_items meal then
+      (Page.removal page item.id, Page.Press_remove item.id)
+    else (page.deletion, Page.Press_delete)
+  in
+  let action =
+    if page.editing then
+      Some
+        (Ui_kit.remove_button
+           ~disabled:(Page.busy page && Ui_action.state control <> Pending)
+           ~label:"Remove" ~subject:item.estimate.description control
+           (Page press))
+    else None
+  in
+  Ui_kit.row ?action
+    ~below:(Ui_kit.action_failure control)
+    ~figure:(Ui_format.thousands item.estimate.calories_kcal ^ " kcal")
+    ~label:item.estimate.description ()
 
 let meal_view model (meal : Ui_meal.meal) =
   let page = model.page in
+  let count = List.length meal.items in
+  let items =
+    if page.show_all || page.editing then meal.items
+    else List.filteri (fun i _ -> i < Page.shown_items) meal.items
+  in
+  let hidden = count - List.length items in
+  let show_all =
+    if hidden > 0 then
+      [
+        Ui_kit.text_button ~icon:Chevron_down
+          ~label:(Printf.sprintf "Show all %d" count)
+          (Page Toggle_show_all);
+      ]
+    else []
+  and edit =
+    if page.editing then
+      Ui_kit.text_button ~primary:true ~icon:Check ~label:"Done"
+        (Page Toggle_editing)
+    else Ui_kit.text_button ~icon:Pencil ~label:"Edit" (Page Toggle_editing)
+  in
   div
     ~a:[ class_ "meal" ]
-    ([
-       elt "header"
-         ~a:[ class_ "page-head" ]
-         [
-           div
-             [
-               elt "p"
-                 ~a:[ class_ "eyebrow" ]
-                 [
-                   text
-                     (Ui_meal_view.title meal ^ " \u{00b7} "
-                     ^ local_time model.context meal.eaten_at);
-                 ];
-               elt "p"
-                 ~a:[ class_ "headline" ]
-                 [ text (Ui_format.kcal meal.calories_kcal) ];
-               elt "p"
-                 ~a:[ class_ "subline" ]
-                 [
-                   text
-                     (Ui_meal_view.macro_line ~protein_g:meal.protein_g
-                        ~carbs_g:meal.carbs_g ~fat_g:meal.fat_g);
-                 ];
-             ];
-           Ui_kit.text_button
-             ~label:(if page.editing then "Done" else "Edit")
-             (Page Toggle_editing);
-         ];
-       elt "ul"
-         ~a:[ class_ "rows" ]
-         (List.mapi (item_row model meal) meal.items);
-     ]
-    @
-    if page.editing then
-      [
-        div
-          ~a:[ class_ "page-foot" ]
-          [
-            Ui_kit.action_button
-              ~disabled:
-                (Page.busy page && Ui_action.state page.deletion <> Pending)
-              ~kind:Destructive ~label:"Delete meal"
-              ~confirm_label:"Confirm delete" page.deletion (Page Press_delete);
-          ];
-      ]
-    else [])
+    [
+      Ui_kit.eyebrow
+        (Ui_meal_view.title meal ^ ", " ^ local_time model.context meal.eaten_at);
+      Ui_kit.hero
+        ~aside:(Printf.sprintf "%.0f g protein" (Float.round meal.protein_g))
+        ~figure:(Ui_format.thousands meal.calories_kcal)
+        ~unit_:"kcal" ();
+      Ui_kit.rows (List.map (item_row model meal) items);
+      Ui_kit.actions (show_all @ [ edit ]);
+    ]
 
 let view model =
   match model.page.phase with
-  | Waiting ->
-      Ui_kit.notice ~title:"Reading meal" ~body:"Waiting for the logged meal."
+  | Waiting -> Ui_kit.skeleton ()
   | Unavailable reason ->
       Ui_kit.failure ~title:"Couldn't load the meal"
         ~body:(Ui_format.sentence reason ^ " Nothing was changed.")
+        ()
   | Deleted meal ->
       Ui_kit.notice ~title:"Meal deleted"
         ~body:
@@ -141,6 +100,10 @@ let () =
           !bridge
     | After (milliseconds, msg) ->
         Ui_bridge.after ~milliseconds (fun () -> send (Page msg))
+    | Answer { call; text; is_error } ->
+        Option.iter
+          (fun bridge -> Ui_bridge.answer bridge call ~text ~is_error)
+          !bridge
   in
   let update model (Page msg) =
     let context =
@@ -164,5 +127,5 @@ let () =
     (Vdom_blit.dom running);
   bridge :=
     Some
-      (Ui_bridge.start ~name:"kcal-meal" ~version:"1" ~on_event:(fun event ->
-           send (Page (Host event))))
+      (Ui_bridge.start ~tools:[ Page.refresh_tool ] ~name:"kcal-meal"
+         ~version:"1" ~on_event:(fun event -> send (Page (Host event))))

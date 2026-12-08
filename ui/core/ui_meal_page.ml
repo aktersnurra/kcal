@@ -1,4 +1,4 @@
-type tag = Remove_item of string | Delete_meal
+type tag = Remove_item of string | Delete_meal | Reload
 
 type phase =
   | Waiting
@@ -9,13 +9,16 @@ type phase =
 type model = {
   phase : phase;
   editing : bool;
+  show_all : bool;
   removals : (string * Ui_action.t) list;
   deletion : Ui_action.t;
+  refreshes : Ui_session.app_call list;
 }
 
 type msg =
   | Host of tag Ui_session.event
   | Toggle_editing
+  | Toggle_show_all
   | Press_remove of string
   | Press_delete
   | Removal_confirmation_expired of string * int
@@ -25,11 +28,31 @@ type effect_ =
   | Call_tool of tag * string * Yojson.Safe.t
   | Tell_model of string
   | After of int * msg
+  | Answer of { call : Ui_session.app_call; text : string; is_error : bool }
 
+let shown_items = 3
 let confirmation_ms = 4000
 
+let refresh_tool : Ui_session.app_tool =
+  {
+    name = "refresh";
+    title = "Refresh the meal card";
+    description =
+      "Show the meal's latest saved state in this card; call it after changing \
+       the meal.";
+  }
+
+let missing_meal = "record not found"
+
 let init =
-  { phase = Waiting; editing = false; removals = []; deletion = Ui_action.idle }
+  {
+    phase = Waiting;
+    editing = false;
+    show_all = false;
+    removals = [];
+    deletion = Ui_action.idle;
+    refreshes = [];
+  }
 
 let removal model id =
   Option.value (List.assoc_opt id model.removals) ~default:Ui_action.idle
@@ -39,7 +62,7 @@ let with_removal model id action =
 
 let busy model =
   let pending action = Ui_action.state action = Pending in
-  pending model.deletion
+  pending model.deletion || model.refreshes <> []
   || List.exists (fun (_, action) -> pending action) model.removals
 
 let can_remove_items (meal : Ui_meal.meal) = List.length meal.items > 1
@@ -64,8 +87,58 @@ let press action ~on_call ~on_expiry =
       (action, [ After (confirmation_ms, on_expiry number) ])
   | Nothing -> (action, [])
 
+let answer_all calls ~text ~is_error =
+  List.rev_map (fun call -> Answer { call; text; is_error }) calls
+
+let refresh model call =
+  let refuse text = (model, [ Answer { call; text; is_error = true } ]) in
+  match model.phase with
+  | Showing _ when model.refreshes <> [] ->
+      ({ model with refreshes = call :: model.refreshes }, [])
+  | Showing _ when busy model ->
+      refuse "The card is saving the user's change; call refresh again shortly."
+  | Showing meal ->
+      ( { model with refreshes = [ call ] },
+        [ Call_tool (Reload, "get_meal", `Assoc [ ("id", `String meal.id) ]) ]
+      )
+  | Deleted meal ->
+      ( model,
+        [
+          Answer
+            {
+              call;
+              text = Ui_meal_view.deleted_meal_shown meal;
+              is_error = false;
+            };
+        ] )
+  | Waiting -> refuse "The card has not loaded its meal yet."
+  | Unavailable _ ->
+      refuse "The card could not load its meal, so there is nothing to refresh."
+
 let host model (event : tag Ui_session.event) =
   match (event, model.phase) with
+  | App_tool_called (call, _), _ -> refresh model call
+  | Call_finished (Reload, json), _ -> (
+      let calls = model.refreshes and model = { model with refreshes = [] } in
+      match decode_meal json with
+      | Ok meal ->
+          ( { model with phase = Showing meal; removals = [] },
+            answer_all calls
+              ~text:(Ui_meal_view.shown_context meal)
+              ~is_error:false )
+      | Error reason ->
+          ( model,
+            answer_all calls ~is_error:true
+              ~text:("The card could not read the meal: " ^ reason) ))
+  | Call_failed (Reload, message), Showing meal
+    when String.equal message missing_meal ->
+      ( { model with phase = Deleted meal; refreshes = [] },
+        answer_all model.refreshes ~is_error:false
+          ~text:(Ui_meal_view.deleted_meal_shown meal) )
+  | Call_failed (Reload, message), _ ->
+      ( { model with refreshes = [] },
+        answer_all model.refreshes ~is_error:true
+          ~text:("The card could not read the meal: " ^ message) )
   | Tool_result { is_error = true; text; _ }, _ ->
       ({ model with phase = Unavailable text }, [])
   | Tool_result { structured_content = Some json; _ }, _ -> (show model json, [])
@@ -124,6 +197,7 @@ let host model (event : tag Ui_session.event) =
 let update model = function
   | Host event -> host model event
   | Toggle_editing -> ({ model with editing = not model.editing }, [])
+  | Toggle_show_all -> ({ model with show_all = not model.show_all }, [])
   | Press_remove id -> (
       match model.phase with
       | Showing meal

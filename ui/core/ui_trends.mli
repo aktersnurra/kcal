@@ -1,4 +1,4 @@
-(** The Trends page's model, from [get_daily_series] or [query_weights]. *)
+(** The Trends page's model, from [get_daily_series]. *)
 
 type day = {
   date : string;
@@ -9,21 +9,11 @@ type day = {
   mean_weight_kg : float option;
 }
 
-type weigh_in = {
-  id : string;
-  measured_at : float;
-  weight_kg : float;
-  source : string;
+type t = {
+  from_date : string;
+  to_date : string;
+  timezone : string;
+  days : day list;
 }
 
-type t =
-  | Days of {
-      from_date : string;
-      to_date : string;
-      timezone : string;
-      days : day list;
-    }
-  | Weights of weigh_in list
-
 val decode : t Ui_decode.t
-(** [Days] for a result with [days], [Weights] for one with [weights]. *)

@@ -47,20 +47,21 @@ let string_field name = function
 let test_opening_tools_decode () =
   Test_support.with_store (fun store user ->
       let service = Service.make ~store in
+      let handle name arguments =
+        Mcp.handle ~service ~identity:(both_scopes user)
+          (`Assoc
+             [
+               ("jsonrpc", `String "2.0");
+               ("id", `Int 1);
+               ("method", `String "tools/call");
+               ( "params",
+                 `Assoc
+                   [ ("name", `String name); ("arguments", `Assoc arguments) ]
+               );
+             ])
+      in
       let call name arguments =
-        structured_content name
-          (Mcp.handle ~service ~identity:(both_scopes user)
-             (`Assoc
-                [
-                  ("jsonrpc", `String "2.0");
-                  ("id", `Int 1);
-                  ("method", `String "tools/call");
-                  ( "params",
-                    `Assoc
-                      [
-                        ("name", `String name); ("arguments", `Assoc arguments);
-                      ] );
-                ]))
+        structured_content name (handle name arguments)
       in
       let range =
         [
@@ -74,10 +75,10 @@ let test_opening_tools_decode () =
         (decodes "empty get_daily_series" Ui_trends.decode
            (call "get_daily_series" range));
       (match
-         decodes "empty query_weights" Ui_trends.decode
+         decodes "empty query_weights" Ui_weight.decode
            (call "query_weights" [])
        with
-      | Ui_trends.Weights [] -> ()
+      | { weights = []; target_kg = None } -> ()
       | _ -> Alcotest.fail "expected no weigh-ins");
       ignore
         (call "set_goals"
@@ -141,9 +142,9 @@ let test_opening_tools_decode () =
       ignore (call "record_weight" [ ("weight_kg", `Float 81.2) ]);
       ignore (call "record_weight" [ ("weight_kg", `Int 81) ]);
       (match
-         decodes "query_weights" Ui_trends.decode (call "query_weights" [])
+         decodes "query_weights" Ui_weight.decode (call "query_weights" [])
        with
-      | Ui_trends.Weights [ _; _ ] -> ()
+      | { weights = [ _; _ ]; target_kg = Some 78.5 } -> ()
       | _ -> Alcotest.fail "expected two weigh-ins");
       let context =
         decodes "get_context" Ui_today.decode (call "get_context" [])
@@ -151,20 +152,30 @@ let test_opening_tools_decode () =
       Alcotest.(check (option (float 0.)))
         "protein target" (Some 140.) context.protein_target_g;
       Alcotest.(check bool)
-        "latest weight" true
-        (Option.is_some context.latest_weight);
-      Alcotest.(check bool)
         "eating window" true
         (Option.is_some context.eating_window);
       ignore
         (decodes "get_daily_series" Ui_trends.decode
            (call "get_daily_series" range));
-      match
-        decodes "delete_meal" Ui_meal.decode
-          (call "delete_meal" [ ("id", `String meal_id) ])
-      with
+      (match
+         decodes "delete_meal" Ui_meal.decode
+           (call "delete_meal" [ ("id", `String meal_id) ])
+       with
       | Ui_meal.Deleted -> ()
-      | Ui_meal.Meal _ -> Alcotest.fail "delete_meal: expected deleted")
+      | Ui_meal.Meal _ -> Alcotest.fail "delete_meal: expected deleted");
+      (* The meal card's refresh tells a deleted meal by get_meal's error. *)
+      match handle "get_meal" [ ("id", `String meal_id) ] with
+      | Ok (`Assoc fields) -> (
+          match List.assoc_opt "result" fields with
+          | Some result ->
+              Alcotest.(check bool)
+                "missing meal" true
+                (match Ui_protocol.tool_result result with
+                | Ok { is_error = true; text; _ } ->
+                    String.equal text Ui_meal_page.missing_meal
+                | _ -> false)
+          | None -> Alcotest.fail "get_meal: no result")
+      | _ -> Alcotest.fail "get_meal: no response")
 
 let () =
   Alcotest.run "ui_contract"

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-09 — MCP App: fewer cards, one shared layout
+
+- Five tools show a card instead of twelve, so one request shows at most one: `get_context` and `record_meal` (Today), `get_meal` (Meal), `get_daily_series` (Trends), `query_weights` (Weight). Logging a weight (`record_weight`) and corrections (`update_meal`, `add_meal_item`, `update_meal_item`, `delete_meal_item`, `get_weight`, `update_weight`) answer in text.
+- Every card has the same anatomy: a label, one large figure with its unit and one comparison on the right, at most one bar or chart, up to three rows (the number first, what it is in grey on the right, "Show all" past three), and at most two buttons. No captions, legends or extra sections.
+- Today: kcal left with "900 of 2 000 eaten", one calorie bar drawn like a day in Trends (over target, blue up to the target and red past it), then rows for protein ("62 / 140 g") and the eating window ("5 h 19 min · Window closes 20:00"). Opened by `record_meal`, it loads the day itself and lists the meal just logged first.
+- Meal: the kcal with its protein, and the items as rows. In edit mode every item has a bin; the last item's bin deletes the meal, so there is no separate Delete meal button. The macro bar and key, per-item captions and edit history are gone from the card.
+- Weight (`query_weights` only): the latest weight and its change, the shaded line chart with the latest reading marked, rows leading with the weight and a small "Withings" tag on imported ones. It no longer opens for a single weigh-in, so the page's own load of the 30 days around one, and its highlight, are gone.
+- Over target, Today's big figure turns red along with the overflow. `query_weights` results carry `target_weight_kg` (the goal's, or null), and the Weight card colours its change blue when it heads for the target and red when it heads away.
+- Trends: the average kcal a day and its gap to target, and each day as a shaded bar up to its target, filled with what was eaten and red above it. The weight line is gone; the Weight card answers that.
+- Look: accents from the No Clown Fiesta palette, now only blue (calories) and red (over target); one fixed sans font whatever the host sends; two type sizes (36 px figure, 14 px everything else); one 6 px thickness for every bar; tinted pill buttons with icons; a bin that turns into a red "Remove" pill and strikes the row through.
+- The Meal card stays current after Claude changes the meal: it registers a `refresh` tool with the host (MCP Apps view tools), and the meal tools' descriptions ask Claude to call it. The card reads the meal again and answers with what it shows; a meal deleted meanwhile shows as deleted. The fake host has buttons that play Claude's part.
+- Checked: all tests, including the Today page loading the day after `record_meal`; in headless Chrome against the fake host in light and dark. Each design change was reviewed by an independent subagent. Not yet seen in Claude itself.
+
 ## 2026-12-08 — MCP App: Today, Meal and Trends pages
 
 - kcal is an MCP App (`io.modelcontextprotocol/ui`, 2026-01-26): `resources/list` and `resources/read` serve three `ui://kcal/…` pages as `text/html;profile=mcp-app`, and nine tools carry `_meta.ui.resourceUri`. Hosts without the extension are unaffected.

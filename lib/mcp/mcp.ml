@@ -134,12 +134,21 @@ let run ?withings service (identity : Identity.t) ~now request =
         ~f:(fun weight -> Mcp_json.text_result (Mcp_json.weight_json weight))
         (Service.get_weigh_in service ~user weight_id)
   | Query_weights { from; to_; limit } ->
-      Result.map
-        ~f:(fun weights ->
-          Mcp_json.text_result
-            (`Assoc
-               [ ("weights", `List (List.map ~f:Mcp_json.weight_json weights)) ]))
-        (Service.query_weigh_ins service ~user ~from ~to_ ~limit)
+      let* weights = Service.query_weigh_ins service ~user ~from ~to_ ~limit in
+      let* goals = Service.goals service ~user in
+      let target =
+        Option.bind goals ~f:(fun (goals : Goals.t) -> goals.target_weight_kg)
+      in
+      Ok
+        (Mcp_json.text_result
+           (`Assoc
+              [
+                ("weights", `List (List.map ~f:Mcp_json.weight_json weights));
+                ( "target_weight_kg",
+                  Option.value_map target ~default:`Null
+                    ~f:(fun (kg : Nutrition.Kilograms.t) ->
+                      `Float (kg :> float)) );
+              ]))
   | Update_weight (weight_id, patch) ->
       Result.map
         ~f:(fun weight -> Mcp_json.text_result (Mcp_json.weight_json weight))

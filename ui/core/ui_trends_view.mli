@@ -1,5 +1,5 @@
 (** Text and chart geometry for the Trends page. Charts are drawn in a
-    [plot_width] wide box whose height each chart gives. *)
+    {!Ui_chart.plot_width} wide box whose height each chart gives. *)
 
 val date_label : string -> string
 (** ["2026-11-30"] is ["30 Nov"]. *)
@@ -7,61 +7,38 @@ val date_label : string -> string
 val range_label : from_date:string -> to_date:string -> string
 (** ["30 Nov – 6 Dec"], or one date when both are the same. *)
 
-val days_headline : Ui_trends.day list -> string
-(** ["avg 2050 kcal"] over the logged days, or ["Nothing logged"]. *)
+val average_kcal : Ui_trends.day list -> string option
+(** ["2 083"], the mean over the logged days; [None] when none is logged. *)
 
-val days_subline : Ui_trends.day list -> string
-(** ["6 of 7 days logged · 4 at or under target"]. *)
+type gap = { kcal : string; over : bool }
 
-val weights_headline : Ui_trends.weigh_in list -> string
-(** The latest weight, or ["No weigh-ins"]. *)
-
-val weights_subline : Ui_trends.weigh_in list -> string
-(** ["−1.8 kg across 7 weigh-ins"]. *)
-
-val source_label : string -> string
-(** ["Withings"], ["Manual"]. *)
-
-val deleted_weigh_in_context : Ui_trends.weigh_in -> string
-(** What the model is told after the user deleted a weigh-in. *)
-
-val plot_width : float
+val target_gap : Ui_trends.day list -> gap option
+(** How far the logged days ran from their own targets on average, ["60"] under
+    or ["140"] over; [None] without a logged day that has a target. *)
 
 type bar = {
-  x : float;
-  y : float;
+  x : float;  (** Left edge. *)
   width : float;
-  height : float;
-  over_target : bool;
+  track_top : float option;
+      (** The day's target: a shaded track runs from here to the bottom. *)
+  fill_top : float option;
+      (** What was eaten, filling up from the bottom; [None] when not logged. *)
+  over_target : bool;  (** The fill runs on past the track's top. *)
 }
-
-type tick = { x1 : float; x2 : float; y : float }
 
 type calorie_chart = {
   height : float;
   top_kcal : int;  (** The value at the top edge; the bottom edge is 0. *)
-  bars : bar list;  (** One per logged day. *)
-  targets : tick list;  (** One per day with a target. *)
+  gridlines : (int * float) list;
+      (** Round values above 0 and their heights. *)
+  bars : bar list;
+      (** One per day that is logged or has a target, 60% of its slot and at
+          most 48 wide. *)
 }
 
 val calorie_chart : Ui_trends.day list -> calorie_chart option
 (** [None] when no day is logged. *)
 
-type weight_chart = {
-  height : float;
-  low_kg : float;  (** The value at the bottom edge. *)
-  high_kg : float;  (** The value at the top edge. *)
-  points : (float * float) list;  (** Oldest first. *)
-}
-
-val day_weight_chart : Ui_trends.day list -> weight_chart option
-(** Daily mean weights, each under its day's bar; [None] without any. *)
-
-val weigh_in_chart : Ui_trends.weigh_in list -> weight_chart option
-(** Weigh-ins placed by time; [None] without any. *)
-
-val line_path : (float * float) list -> string
-(** An SVG path through the points. *)
-
-val dot_path : (float * float) list -> string
-(** An SVG path of zero-length segments: with round caps, a dot per point. *)
+val axis_labels : Ui_trends.day list -> (float * string * bool) list
+(** Labels under the days' centres, with whether the day is logged: weekday
+    initials for a week or less, else the first, middle and last dates. *)

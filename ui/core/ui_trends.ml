@@ -9,21 +9,12 @@ type day = {
   mean_weight_kg : float option;
 }
 
-type weigh_in = {
-  id : string;
-  measured_at : float;
-  weight_kg : float;
-  source : string;
+type t = {
+  from_date : string;
+  to_date : string;
+  timezone : string;
+  days : day list;
 }
-
-type t =
-  | Days of {
-      from_date : string;
-      to_date : string;
-      timezone : string;
-      days : day list;
-    }
-  | Weights of weigh_in list
 
 let day json =
   let* date = field "date" string json in
@@ -42,23 +33,9 @@ let day json =
       mean_weight_kg;
     }
 
-let weigh_in json =
-  let* id = field "id" string json in
-  let* measured_at = field "measured_at" timestamp json in
-  let* weight_kg = field "weight_kg" number json in
-  let* source = field "source" string json in
-  Ok { id; measured_at; weight_kg; source }
-
 let decode json =
-  let* days = field_opt "days" (list day) json in
-  match days with
-  | Some days ->
-      let* from_date = field "from_date" string json in
-      let* to_date = field "to_date" string json in
-      let* timezone = field "timezone" string json in
-      Ok (Days { from_date; to_date; timezone; days })
-  | None -> (
-      let* weights = field_opt "weights" (list weigh_in) json in
-      match weights with
-      | Some weights -> Ok (Weights weights)
-      | None -> fail "a days or weights result")
+  let* days = field "days" (list day) json in
+  let* from_date = field "from_date" string json in
+  let* to_date = field "to_date" string json in
+  let* timezone = field "timezone" string json in
+  Ok { from_date; to_date; timezone; days }

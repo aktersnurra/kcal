@@ -62,6 +62,32 @@ const fixtures = {
       recent_products: [],
     },
   },
+  // Over target and fasting: the same day, later.
+  "today-over": {
+    tool: "get_context",
+    page: "today",
+    result: {
+      now: at(0), timezone: "+01:00",
+      goals: { timezone: "+01:00", weekday_calorie_target_kcal: 2000,
+        weekend_calorie_target_kcal: 2200, protein_target_g: 140,
+        eating_window_start: "08:00", eating_window_end: "20:00",
+        fasting_hours: 12, target_weight_kg: 78, notes: null },
+      today: { date: "2026-12-07", meal_count: 4, calories_kcal: 2180,
+        protein_g: 152, calorie_target_kcal: 2000, remaining_kcal: -180,
+        remaining_protein_g: -12 },
+      eating_window: { open: false, opens_at: at(540),
+        last_meal_at: at(-200), hours_since_last_meal: 3.3 },
+      latest_weight: null,
+      last_7_days: { from_date: "2026-11-30", to_date: "2026-12-06",
+        day_count: 7, logged_day_count: 6, avg_calories_kcal: 2050,
+        avg_protein_g: 131.2, calorie_target: null, protein_target: null,
+        eating_window: null, weight_trend: null, target_weight: null,
+        implied_maintenance: { kcal: 2400 } },
+      last_28_days: { from_date: "2026-11-09", to_date: "2026-12-06",
+        weight_trend: null, target_weight: null, implied_maintenance: { kcal: 2480 } },
+      recent_products: [],
+    },
+  },
   "today-empty": {
     tool: "get_context",
     page: "today",
@@ -98,13 +124,14 @@ const fixtures = {
   },
   weights: {
     tool: "query_weights",
-    page: "trends",
+    page: "weight",
     result: {
       weights: [83, 82.6, 82.8, 82.1, 81.9, 81.5, 81.2].map((kg, i) => ({
         id: "w" + i, measured_at: `2026-12-0${i + 1}T06:00:00Z`, weight_kg: kg,
         source: i % 3 ? "withings" : "manual",
         created_at: "2026-12-01T06:00:00Z", updated_at: "2026-12-01T06:00:00Z",
       })),
+      target_weight_kg: 78,
     },
   },
   "series-empty": {
@@ -121,8 +148,26 @@ const fixtures = {
   },
   "weights-empty": {
     tool: "query_weights",
-    page: "trends",
-    result: { weights: [] },
+    page: "weight",
+    result: { weights: [], target_weight_kg: null },
+  },
+  // record_meal's result; the Today page then asks get_context for the day,
+  // answered with the "today" fixture.
+  "meal-logged": {
+    tool: "record_meal",
+    page: "today",
+    day: "today",
+    result: {
+      id: "m2", eaten_at: at(-5), label: "lunch",
+      calories_kcal: 555, protein_g: 21.4, carbs_g: 80.2, fat_g: 14.1,
+      items: [
+        { id: "i4", description: "Chicken wrap", calories_kcal: 555,
+          protein_g: 21.4, carbs_g: 80.2, fat_g: 14.1, confidence: 0.7,
+          estimate_source: "estimate", notes: null, product: null,
+          created_at: at(-5), updated_at: at(-5), revisions: [] },
+      ],
+      created_at: at(-5), updated_at: at(-5),
+    },
   },
   failure: {
     tool: "get_meal",

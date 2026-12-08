@@ -73,6 +73,10 @@ let test_countdown () =
 
 let test_formatting () =
   Alcotest.(check string) "kcal" "1850 kcal" (Ui_format.kcal 1850);
+  Alcotest.(check (list string))
+    "thousands"
+    [ "0"; "900"; "1\u{202f}100"; "12\u{202f}345"; "-1\u{202f}100" ]
+    (List.map Ui_format.thousands [ 0; 900; 1100; 12345; -1100 ]);
   Alcotest.(check string) "grams" "74.9 g" (Ui_format.grams 74.9);
   Alcotest.(check string) "whole grams" "80 g" (Ui_format.grams 80.);
   Alcotest.(check string) "rounded grams" "74.9 g" (Ui_format.grams 74.94);
@@ -146,32 +150,23 @@ let test_today_without_records () =
   let today = decoded Ui_today.decode empty_context in
   Alcotest.(check bool) "no protein target" true (today.protein_target_g = None);
   Alcotest.(check bool) "no window" true (today.eating_window = None);
-  Alcotest.(check bool) "no weight" true (today.latest_weight = None);
-  Alcotest.(check bool) "no trend" true (today.weight_trend = None);
-  Alcotest.(check bool) "no intake" true (today.today.calories_kcal = None);
-  Alcotest.(check bool)
-    "maintenance unavailable" true
-    (today.implied_maintenance = Ui_today.Unavailable "no_weight_trend")
+  Alcotest.(check bool) "no intake" true (today.today.calories_kcal = None)
 
 let test_today_with_records () =
   let today = decoded Ui_today.decode full_context in
   Alcotest.(check (option (float 0.)))
     "protein target" (Some 140.) today.protein_target_g;
   Alcotest.(check (option int)) "eaten" (Some 900) today.today.calories_kcal;
-  (match today.eating_window with
-  | Some { status = Open_until closes_at; hours_since_last_meal = Some 1. } ->
+  match today.eating_window with
+  | Some
+      {
+        status = Open_until closes_at;
+        hours_since_last_meal = Some 1.;
+        opens = "12:00";
+        closes = "20:00";
+      } ->
       Alcotest.(check (float 0.)) "closes" 1_765_047_600. closes_at
-  | _ -> Alcotest.fail "expected an open window");
-  (match today.weight_trend with
-  | Some (Trend { change_kg; _ }) ->
-      Alcotest.(check (float 0.)) "change" (-1.8) change_kg
-  | _ -> Alcotest.fail "expected a trend");
-  Alcotest.(check bool)
-    "maintenance" true
-    (today.implied_maintenance = Ui_today.Estimate 2480.);
-  Alcotest.(check (option int))
-    "days under target" (Some 4)
-    today.last_7_days.days_at_or_under_calorie_target
+  | _ -> Alcotest.fail "expected an open window"
 
 let test_today_closed_window () =
   let text =
@@ -207,7 +202,7 @@ let test_trends_days () =
             "protein_g": 120, "carbs_g": null, "fat_g": 60.5,
             "weigh_in_count": 1, "mean_weight_kg": 81}]}|}
   with
-  | Days { days = [ unlogged; logged ]; timezone = "+01:00"; _ } ->
+  | { days = [ unlogged; logged ]; timezone = "+01:00"; _ } ->
       Alcotest.(check (option int)) "unknown" None unlogged.calories_kcal;
       Alcotest.(check (option int)) "logged" (Some 1900) logged.calories_kcal;
       Alcotest.(check (option int)) "no goals" None unlogged.calorie_target_kcal;
@@ -216,23 +211,6 @@ let test_trends_days () =
       Alcotest.(check (option (float 0.)))
         "weight" (Some 81.) logged.mean_weight_kg
   | _ -> Alcotest.fail "expected two days"
-
-let test_trends_weights () =
-  match
-    decoded Ui_trends.decode
-      {|{"weights": [{"id": "w1", "measured_at": "2025-12-06T06:00:00Z",
-                      "weight_kg": 81.2, "source": "withings",
-                      "created_at": "2025-12-06T06:00:00Z",
-                      "updated_at": "2025-12-06T06:00:00Z"}]}|}
-  with
-  | Weights [ { id = "w1"; source = "withings"; weight_kg; _ } ] ->
-      Alcotest.(check (float 0.)) "kg" 81.2 weight_kg
-  | _ -> Alcotest.fail "expected one weigh-in"
-
-let test_trends_rejects_other_shapes () =
-  Alcotest.(check string)
-    "neither" "expected a days or weights result"
-    (decode_error Ui_trends.decode {|{"meals": []}|})
 
 (* Meal *)
 
@@ -462,27 +440,7 @@ let test_meal_text () =
   Alcotest.(check string)
     "untitled" "Meal"
     (Ui_meal_view.title { meal with label = None });
-  Alcotest.(check string)
-    "macros" "20 g protein \u{00b7} 7 g fat"
-    (Ui_meal_view.macro_line ~protein_g:meal.protein_g ~carbs_g:meal.carbs_g
-       ~fat_g:meal.fat_g);
-  let oats = (List.hd meal.items).estimate in
-  Alcotest.(check string)
-    "confident item" "10 g protein \u{00b7} 3.5 g fat \u{00b7} label"
-    (Ui_meal_view.item_detail oats);
-  Alcotest.(check string)
-    "rough item" "10 g protein \u{00b7} 3.5 g fat \u{00b7} rough estimate"
-    (Ui_meal_view.item_detail
-       { oats with confidence = Some 0.3; estimate_source = None });
-  Alcotest.(check string)
-    "revision" "was 200 kcal \u{00b7} bigger bowl"
-    (Ui_meal_view.revision_text
-       {
-         revision = 1;
-         revised_at = 0.;
-         reason = Some "bigger bowl";
-         previous = { oats with calories_kcal = 200 };
-       })
+  ()
 
 let test_meal_context_text () =
   let before = breakfast () in
@@ -631,6 +589,12 @@ let test_meal_page_deletes_the_meal () =
   | Deleted meal -> Alcotest.(check string) "meal" "m1" meal.id
   | _ -> Alcotest.fail "expected deleted"
 
+let test_meal_page_show_all () =
+  let model = showing () in
+  Alcotest.(check bool) "first items" false model.show_all;
+  let model, _ = Ui_meal_page.update model Toggle_show_all in
+  Alcotest.(check bool) "all" true model.show_all
+
 let test_meal_page_edit_toggle () =
   let model = showing () in
   let model, _ = Ui_meal_page.update model Toggle_editing in
@@ -654,133 +618,72 @@ let intake ?calories_kcal ?calorie_target_kcal ?remaining_kcal ?(meal_count = 0)
     remaining_protein_g = None;
   }
 
-let test_today_headline () =
+let test_today_hero () =
   let check name expected intake =
-    Alcotest.(check string) name expected (Ui_today_view.headline intake)
+    let hero = Ui_today_view.hero intake in
+    Alcotest.(check (triple string string (option string)))
+      name expected
+      (hero.figure, hero.unit_, hero.flag)
   in
-  check "left" "1300 kcal left" (full_today ()).today;
-  check "over" "300 kcal over"
+  check "left" ("1\u{202f}300", "kcal left", None) (full_today ()).today;
+  check "over"
+    ("300", "kcal", Some "over")
     (intake ~calories_kcal:2500 ~calorie_target_kcal:2200 ~remaining_kcal:(-300)
        ());
-  check "reached" "Target reached"
+  check "reached" ("0", "kcal left", None)
     (intake ~calories_kcal:2200 ~calorie_target_kcal:2200 ~remaining_kcal:0 ());
-  check "no target" "900 kcal eaten"
+  check "no target"
+    ("900", "kcal eaten", None)
     (intake ~calories_kcal:900 ~meal_count:2 ());
-  check "nothing" "Nothing logged yet" (intake ());
-  Alcotest.(check string)
-    "eaten of target" "900 of 2200 kcal eaten"
-    (Ui_today_view.intake_line (full_today ()).today);
-  Alcotest.(check string)
-    "nothing with target" "Nothing logged today"
-    (Ui_today_view.intake_line
-       (intake ~calorie_target_kcal:2200 ~remaining_kcal:2200 ()));
-  Alcotest.(check string)
-    "meals without target" "2 meals logged"
-    (Ui_today_view.intake_line (intake ~calories_kcal:900 ~meal_count:2 ()))
-
-let test_today_window_line () =
-  let hour = 3600. in
-  Alcotest.(check string)
-    "open" "Window open \u{00b7} closes in 9 h"
-    (Ui_today_view.window_line ~now:0.
-       { status = Open_until (9. *. hour); hours_since_last_meal = None });
-  Alcotest.(check string)
-    "fasting" "Fasting \u{00b7} opens in 3 h 20 min"
-    (Ui_today_view.window_line ~now:0.
-       {
-         status = Closed_until ((3. *. hour) +. 1200.);
-         hours_since_last_meal = None;
-       });
-  let window status : Ui_today.eating_window =
-    { status; hours_since_last_meal = None }
-  in
-  Alcotest.(check (list bool))
-    "open now"
-    [ true; false; false; true ]
-    [
-      Ui_today_view.window_is_open ~now:0. (window (Open_until hour));
-      Ui_today_view.window_is_open ~now:(2. *. hour) (window (Open_until hour));
-      Ui_today_view.window_is_open ~now:0. (window (Closed_until hour));
-      Ui_today_view.window_is_open ~now:(2. *. hour)
-        (window (Closed_until hour));
-    ];
-  (* The context is older than the browser's clock: say what is true now. *)
-  Alcotest.(check string)
-    "closed since" "Window closed"
-    (Ui_today_view.window_line ~now:(10. *. hour)
-       { status = Open_until (9. *. hour); hours_since_last_meal = None });
-  Alcotest.(check string)
-    "open since" "Window open"
-    (Ui_today_view.window_line ~now:(4. *. hour)
-       { status = Closed_until (3. *. hour); hours_since_last_meal = None })
-
-let test_today_weight_text () =
-  Alcotest.(check string)
-    "trend" "\u{2212}1.8 kg in 27 days \u{00b7} \u{2212}0.45 kg/week"
-    (Ui_today_view.trend_line
-       (Trend
-          {
-            weigh_in_count = 12;
-            first_kg = 83.;
-            last_kg = 81.2;
-            change_kg = -1.8;
-            span_days = 27.;
-            slope_kg_per_week = -0.45;
-          }));
-  Alcotest.(check string)
-    "single" "One weigh-in in the last 28 days"
-    (Ui_today_view.trend_line
-       (Single_reading { weight_kg = 81.; measured_at = 0. }));
-  let target remaining_kg weeks_to_target : Ui_today.target_weight =
-    { target_kg = 78.; remaining_kg; weeks_to_target }
-  in
-  Alcotest.(check string)
-    "to lose" "3.2 kg to lose \u{00b7} about 7 weeks at this pace"
-    (Ui_today_view.target_line (target 3.2 (Some 7.1)));
-  Alcotest.(check string)
-    "one week" "0.4 kg to lose \u{00b7} about 1 week at this pace"
-    (Ui_today_view.target_line (target 0.4 (Some 0.8)));
-  Alcotest.(check string)
-    "to gain" "1.5 kg to gain"
-    (Ui_today_view.target_line (target (-1.5) None));
-  Alcotest.(check string)
-    "at target" "At target weight"
-    (Ui_today_view.target_line (target 0.01 None))
-
-let test_today_week_and_maintenance () =
-  Alcotest.(check string)
-    "week"
-    "6 of 7 days logged \u{00b7} avg 2050 kcal \u{00b7} 4 days at or under \
-     target \u{00b7} protein met 3 days"
-    (Ui_today_view.week_line (full_today ()).last_7_days);
-  Alcotest.(check string)
-    "empty week" "Nothing logged in the last 7 days"
-    (Ui_today_view.week_line (decoded Ui_today.decode empty_context).last_7_days);
-  Alcotest.(check string)
-    "estimate" "Maintenance \u{2248} 2480 kcal"
-    (Ui_today_view.maintenance_line (Estimate 2480.));
-  Alcotest.(check string)
-    "span" "Maintenance needs a longer weigh-in history"
-    (Ui_today_view.maintenance_line (Unavailable "weigh_in_span_too_short"))
-
-let test_today_parse_weight () =
-  let check name expected input =
-    Alcotest.(check (result (float 1e-9) string))
+  check "nothing" ("0", "kcal eaten", None) (intake ());
+  let aside name expected intake =
+    Alcotest.(check (option string))
       name expected
-      (Ui_today_view.parse_weight input)
+      (Ui_today_view.intake_aside intake)
   in
-  check "plain" (Ok 81.2) "81.2";
-  check "comma" (Ok 81.2) " 81,2 ";
-  check "integer" (Ok 81.) "81";
-  let rejected input =
-    match Ui_today_view.parse_weight input with
-    | Error message ->
-        Alcotest.(check bool)
-          (input ^ " explained") true
-          (String.length message > 0)
-    | Ok _ -> Alcotest.failf "%S accepted" input
+  aside "of target" (Some "900 of 2\u{202f}200 eaten") (full_today ()).today;
+  aside "no target" None (intake ~calories_kcal:900 ~meal_count:2 ());
+  Alcotest.(check string)
+    "protein" "62 / 140 g"
+    (Ui_today_view.protein_text ~eaten:61.5 ~target:140.)
+
+let test_today_window_row () =
+  let hour = 3600. in
+  let window status : Ui_today.eating_window =
+    { status; hours_since_last_meal = None; opens = "12:00"; closes = "20:00" }
   in
-  List.iter rejected [ ""; "abc"; "0"; "-5"; "81 kg"; "nan"; "inf" ]
+  let check name expected ~now status =
+    let row = Ui_today_view.window_row ~now (window status) in
+    Alcotest.(
+      check (pair (pair string string) (pair (pair string string) bool)))
+      name expected
+      ((row.label, row.value), ((row.from_, row.until), row.is_open));
+    row.elapsed
+  in
+  (* Open 12:00-20:00, five hours to go: three of eight hours gone. *)
+  let elapsed =
+    check "open"
+      (("Window closes 20:00", "5 h"), (("12:00", "20:00"), true))
+      ~now:0.
+      (Open_until (5. *. hour))
+  in
+  Alcotest.(check (float 1e-9)) "open elapsed" (3. /. 8.) elapsed;
+  (* Fasting 20:00-12:00, four hours to go: twelve of sixteen gone. *)
+  let elapsed =
+    check "fasting"
+      (("Fasting until 12:00", "4 h"), (("20:00", "12:00"), false))
+      ~now:0.
+      (Closed_until (4. *. hour))
+  in
+  Alcotest.(check (float 1e-9)) "fasting elapsed" (12. /. 16.) elapsed;
+  (* The context is older than the clock: the window closed an hour ago. *)
+  let elapsed =
+    check "closed since"
+      (("Fasting until 12:00", "15 h"), (("20:00", "12:00"), false))
+      ~now:(6. *. hour)
+      (Open_until (5. *. hour))
+  in
+  Alcotest.(check (float 1e-9)) "since elapsed" (1. /. 16.) elapsed
 
 let showing_today () =
   let model, effects =
@@ -821,57 +724,42 @@ let test_today_page_clock () =
   in
   Alcotest.(check int) "one clock only" 0 (List.length effects)
 
-let test_today_page_logs_a_weight () =
-  let model = showing_today () in
-  let model, effects = Ui_today_page.update model Submit_weight in
-  Alcotest.(check int) "empty input not sent" 0 (List.length effects);
-  Alcotest.(check bool) "explains" true (Option.is_some model.input_error);
-  let model, _ = Ui_today_page.update model (Weight_input "80,6") in
-  Alcotest.(check bool) "typing clears the error" true (model.input_error = None);
-  let model, effects = Ui_today_page.update model Submit_weight in
-  Alcotest.(check bool)
-    "calls" true
-    (effects
-    = [
-        Call_tool
-          (Record_weight, "record_weight", `Assoc [ ("weight_kg", `Float 80.6) ]);
-      ]);
-  let _, effects = Ui_today_page.update model Submit_weight in
-  Alcotest.(check int) "no second call" 0 (List.length effects);
+let test_today_page_after_logging () =
+  (* Opened by record_meal: the result is the meal, so the page loads the day
+     and shows the meal as just logged. *)
   let model, effects =
-    Ui_today_page.update model
+    Ui_today_page.update Ui_today_page.init
       (Host
-         (Call_finished
-            ( Record_weight,
-              parse
-                {|{"id": "w9", "measured_at": "2025-12-06T10:05:00Z", "weight_kg": 80.6,
-                   "source": "manual", "created_at": "2025-12-06T10:05:00Z",
-                   "updated_at": "2025-12-06T10:05:00Z"}|}
-            )))
+         (Tool_result
+            {
+              is_error = false;
+              structured_content =
+                Some (parse (meal_json ~items:[ item "i1" "oats" 300 ]));
+              text = "";
+            }))
   in
+  Alcotest.(check bool) "waits" true (model.phase = Waiting);
+  Alcotest.(check (option string))
+    "remembers the meal" (Some "m1")
+    (Option.map (fun (meal : Ui_meal.meal) -> meal.id) model.logged);
   Alcotest.(check bool)
-    "tells the model" true
-    (effects
-    = [ Tell_model "The user logged a weight of 80.6 kg (weigh-in w9)." ]);
-  Alcotest.(check string) "input cleared" "" model.weight_input;
-  match model.logged with
-  | Some { id = "w9"; weight_kg; _ } ->
-      Alcotest.(check (float 0.)) "kg" 80.6 weight_kg
-  | _ -> Alcotest.fail "expected the logged weight"
-
-let test_today_page_failed_weight () =
-  let model = showing_today () in
-  let model, _ = Ui_today_page.update model (Weight_input "81") in
-  let model, _ = Ui_today_page.update model Submit_weight in
-  let model, effects =
+    "loads the day" true
+    (effects = [ Call_tool (Load_day, "get_context", `Assoc []) ]);
+  let shown, effects =
     Ui_today_page.update model
-      (Host (Call_failed (Record_weight, "weight_kg is too high")))
+      (Host (Call_finished (Load_day, parse full_context)))
   in
-  Alcotest.(check int) "nothing to do" 0 (List.length effects);
-  Alcotest.(check string) "input kept" "81" model.weight_input;
-  Alcotest.(check bool)
-    "failed" true
-    (Ui_action.state model.recording = Failed "weight_kg is too high")
+  (match shown.phase with
+  | Showing _ -> ()
+  | _ -> Alcotest.fail "expected the day");
+  Alcotest.(check bool) "starts the clock" true (effects = [ Tick_after 0 ]);
+  Alcotest.(check bool) "still the meal" true (shown.logged <> None);
+  let failed, _ =
+    Ui_today_page.update model (Host (Call_failed (Load_day, "offline")))
+  in
+  match failed.phase with
+  | Unavailable "offline" -> ()
+  | _ -> Alcotest.fail "expected unavailable"
 
 (* Trends page *)
 
@@ -884,9 +772,6 @@ let day ?kcal ?target ?weight date : Ui_trends.day =
     protein_g = None;
     mean_weight_kg = weight;
   }
-
-let weigh_in id measured_at weight_kg : Ui_trends.weigh_in =
-  { id; measured_at; weight_kg; source = "manual" }
 
 let week =
   [
@@ -906,85 +791,115 @@ let test_trends_text () =
   Alcotest.(check string)
     "one day" "1 Dec"
     (Ui_trends_view.range_label ~from_date:"2026-12-01" ~to_date:"2026-12-01");
-  Alcotest.(check string)
-    "average" "avg 2083 kcal"
-    (Ui_trends_view.days_headline week);
-  Alcotest.(check string)
-    "subline" "3 of 4 days logged \u{00b7} 1 at or under target"
-    (Ui_trends_view.days_subline week);
-  Alcotest.(check string)
-    "no goals" "1 of 2 days logged"
-    (Ui_trends_view.days_subline
-       [ day "2026-12-01" ~kcal:1800; day "2026-12-02" ]);
-  Alcotest.(check string)
-    "nothing" "Nothing logged"
-    (Ui_trends_view.days_headline [ day "2026-12-01" ]);
-  let weights = [ weigh_in "w1" 0. 83.; weigh_in "w2" 86400. 81.2 ] in
-  Alcotest.(check string)
-    "latest" "81.2 kg"
-    (Ui_trends_view.weights_headline weights);
-  Alcotest.(check string)
-    "change" "\u{2212}1.8 kg across 2 weigh-ins"
-    (Ui_trends_view.weights_subline weights);
-  Alcotest.(check string)
-    "single" "1 weigh-in"
-    (Ui_trends_view.weights_subline [ weigh_in "w1" 0. 83. ]);
-  Alcotest.(check string)
-    "none" "No weigh-ins"
-    (Ui_trends_view.weights_headline []);
-  Alcotest.(check string)
-    "withings" "Withings"
-    (Ui_trends_view.source_label "withings");
-  Alcotest.(check string)
-    "context" "The user deleted weigh-in w2 (81.2 kg)."
-    (Ui_trends_view.deleted_weigh_in_context (weigh_in "w2" 0. 81.2))
+  Alcotest.(check (option string))
+    "average" (Some "2\u{202f}083")
+    (Ui_trends_view.average_kcal week);
+  Alcotest.(check (option string))
+    "nothing" None
+    (Ui_trends_view.average_kcal [ day "2026-12-01" ]);
+  (* -150, +100 and +100 against each day's own target. *)
+  let gap days =
+    Option.map
+      (fun ({ kcal; over } : Ui_trends_view.gap) -> (kcal, over))
+      (Ui_trends_view.target_gap days)
+  in
+  Alcotest.(check (option (pair string bool)))
+    "over"
+    (Some ("17", true))
+    (gap week);
+  Alcotest.(check (option (pair string bool)))
+    "under"
+    (Some ("150", false))
+    (gap [ day "2026-11-30" ~kcal:1850 ~target:2000 ]);
+  Alcotest.(check (option (pair string bool)))
+    "no targets" None
+    (gap [ day "2026-12-01" ~kcal:1800 ]);
+  ()
 
 let test_trends_calorie_chart () =
   match Ui_trends_view.calorie_chart week with
   | None -> Alcotest.fail "expected a chart"
   | Some chart ->
       Alcotest.(check int) "rounded up past the highest day" 2500 chart.top_kcal;
-      Alcotest.(check int) "a bar per logged day" 3 (List.length chart.bars);
-      Alcotest.(check int) "a tick per target" 4 (List.length chart.targets);
+      Alcotest.(check (list int))
+        "round thousands" [ 2000; 1000 ]
+        (List.map fst chart.gridlines);
+      (* Each day is a shaded track up to its target, filled with what was
+         eaten; a day with nothing logged is an empty track. *)
+      Alcotest.(check int) "a bar per day" 4 (List.length chart.bars);
+      Alcotest.(check (list (pair bool bool)))
+        "track and fill"
+        [ (true, true); (true, true); (true, false); (true, true) ]
+        (List.map
+           (fun (bar : Ui_trends_view.bar) ->
+             (bar.track_top <> None, bar.fill_top <> None))
+           chart.bars);
       Alcotest.(check (list bool))
-        "over target" [ false; true; true ]
+        "over target"
+        [ false; true; false; true ]
         (List.map
            (fun (bar : Ui_trends_view.bar) -> bar.over_target)
            chart.bars);
+      (match chart.bars with
+      | { track_top = Some track; fill_top = Some fill; _ } :: _ ->
+          Alcotest.(check bool) "under target fills part way" true (fill > track)
+      | _ -> Alcotest.fail "expected the first day filled");
+      (match Ui_trends_view.calorie_chart [ day "2026-12-01" ~kcal:1800 ] with
+      | Some { bars = [ { track_top = None; fill_top = Some _; _ } ]; _ } -> ()
+      | _ -> Alcotest.fail "without a target, a fill and no track");
+      List.iter
+        (fun (bar : Ui_trends_view.bar) ->
+          (* A week's bars fill most of their slot, so the gaps stay
+             narrower than the bars. *)
+          Alcotest.(check (float 0.01)) "a week's bars" 48. bar.width)
+        chart.bars;
       Alcotest.(check bool)
         "no chart without meals" true
         (Ui_trends_view.calorie_chart [ day "2026-12-01" ~target:2000 ] = None)
 
-let test_trends_weight_charts () =
-  (match Ui_trends_view.day_weight_chart week with
-  | Some chart ->
-      Alcotest.(check int)
-        "a point per weighed day" 2 (List.length chart.points);
-      let bars =
-        match Ui_trends_view.calorie_chart week with
-        | Some chart -> chart.bars
-        | None -> Alcotest.fail "bars"
-      in
-      let first_bar = List.hd bars and first_point = List.hd chart.points in
-      Alcotest.(check (float 1e-9))
-        "under its day's bar"
-        (first_bar.x +. (first_bar.width /. 2.))
-        (fst first_point)
-  | None -> Alcotest.fail "expected a weight chart");
-  Alcotest.(check bool)
-    "no weights" true
-    (Ui_trends_view.day_weight_chart [ day "2026-12-01" ~kcal:1800 ] = None);
+let test_trends_axis () =
+  (* 30 Nov 2026 is a Monday. *)
+  Alcotest.(check (list (pair string bool)))
+    "weekday initials"
+    [ ("M", true); ("T", true); ("W", false); ("T", true) ]
+    (List.map
+       (fun (_, label, logged) -> (label, logged))
+       (Ui_trends_view.axis_labels week));
+  let month =
+    List.init 14 (fun i -> day (Printf.sprintf "2026-12-%02d" (i + 1)))
+  in
+  Alcotest.(check (list string))
+    "first, middle, last"
+    [ "1 Dec"; "8 Dec"; "14 Dec" ]
+    (List.map (fun (_, label, _) -> label) (Ui_trends_view.axis_labels month))
+
+let test_trends_shapes () =
   Alcotest.(check string)
     "line" "M1 2L3 4.5"
-    (Ui_trends_view.line_path [ (1., 2.); (3., 4.5) ]);
+    (Ui_chart.line_path [ (1., 2.); (3., 4.5) ]);
   Alcotest.(check string)
     "dots" "M1 2h0M3 4.5h0"
-    (Ui_trends_view.dot_path [ (1., 2.); (3., 4.5) ])
+    (Ui_chart.dot_path [ (1., 2.); (3., 4.5) ]);
+  Alcotest.(check string)
+    "area down to the bottom" "M1 2L3 4.5L3 10L1 10Z"
+    (Ui_chart.area_path ~bottom:10. [ (1., 2.); (3., 4.5) ]);
+  Alcotest.(check string) "no area" "" (Ui_chart.area_path ~bottom:10. []);
+  Alcotest.(check string)
+    "bar with a rounded top" "M0 100V13A3 3 0 0 1 3 10H7A3 3 0 0 1 10 13V100Z"
+    (Ui_chart.bar_path ~x:0. ~width:10. ~top:10. ~bottom:100.);
+  (* 10 kcal over shows as a sliver of at least 3. *)
+  match
+    Ui_trends_view.calorie_chart [ day "2026-12-01" ~kcal:2010 ~target:2000 ]
+  with
+  | Some { bars = [ { fill_top = Some top; track_top = Some target_y; _ } ]; _ }
+    ->
+      Alcotest.(check bool) "visible" true (target_y -. top >= 3.)
+  | _ -> Alcotest.fail "expected one bar"
 
 let inside ~height (x, y) =
-  0. <= x && x <= Ui_trends_view.plot_width && 0. <= y && y <= height
+  0. <= x && x <= Ui_chart.plot_width && 0. <= y && y <= height
 
-let%hegel_test bars_and_targets_stay_inside_the_plot tc =
+let%hegel_test bars_stay_inside_the_plot tc =
   let kcal = optional (integers ~min_value:0 ~max_value:20000 ())
   and target = optional (integers ~min_value:1 ~max_value:20000 ()) in
   let days =
@@ -999,109 +914,17 @@ let%hegel_test bars_and_targets_stay_inside_the_plot tc =
       let height = chart.height in
       List.iter
         (fun (bar : Ui_trends_view.bar) ->
-          assert (bar.height >= 0. && bar.width > 0.);
-          assert (inside ~height (bar.x, bar.y));
-          assert (inside ~height (bar.x +. bar.width, bar.y +. bar.height)))
-        chart.bars;
-      List.iter
-        (fun (tick : Ui_trends_view.tick) ->
-          assert (inside ~height (tick.x1, tick.y));
-          assert (inside ~height (tick.x2, tick.y)))
-        chart.targets
+          assert (bar.width > 0.);
+          assert (bar.track_top <> None || bar.fill_top <> None);
+          assert (inside ~height (bar.x +. bar.width, height));
+          Option.iter
+            (fun y -> assert (inside ~height (bar.x, y)))
+            bar.track_top;
+          Option.iter (fun y -> assert (inside ~height (bar.x, y))) bar.fill_top)
+        chart.bars
 
-let%hegel_test weigh_ins_stay_inside_the_plot tc =
-  let entry =
-    tuples2
-      (floats ~min_value:0. ~max_value:2e9 ())
-      (floats ~min_value:20. ~max_value:400. ())
-  in
-  let weights =
-    draw tc (lists entry ~min_size:1 ~max_size:60 ())
-    |> List.sort compare
-    |> List.mapi (fun i (at, kg) -> weigh_in (string_of_int i) at kg)
-  in
-  match Ui_trends_view.weigh_in_chart weights with
-  | None -> assert false
-  | Some chart ->
-      assert (List.length chart.points = List.length weights);
-      List.iter
-        (fun point -> assert (inside ~height:chart.height point))
-        chart.points
-
-let weights_result =
-  {|{"weights": [
-      {"id": "w1", "measured_at": "2026-12-01T06:00:00Z", "weight_kg": 82,
-       "source": "manual"},
-      {"id": "w2", "measured_at": "2026-12-02T06:00:00Z", "weight_kg": 81.5,
-       "source": "withings"}]}|}
-
-let showing_weights () =
-  fst
-    (Ui_trends_page.update Ui_trends_page.init
-       (Host
-          (Tool_result
-             {
-               is_error = false;
-               structured_content = Some (parse weights_result);
-               text = "";
-             })))
-
-let test_trends_page_removes_a_weigh_in () =
-  let model = showing_weights () in
-  let model, _ = Ui_trends_page.update model Toggle_editing in
-  let model, effects = Ui_trends_page.update model (Press_remove "w2") in
-  Alcotest.(check int) "confirms first" 1 (List.length effects);
-  let model, effects = Ui_trends_page.update model (Press_remove "w2") in
-  Alcotest.(check bool)
-    "calls" true
-    (effects
-    = [
-        Call_tool
-          ( Remove_weigh_in "w2",
-            "delete_weight",
-            `Assoc [ ("id", `String "w2") ] );
-      ]);
-  Alcotest.(check bool) "busy" true (Ui_trends_page.busy model);
-  let _, effects = Ui_trends_page.update model (Press_remove "w1") in
-  Alcotest.(check int) "one removal at a time" 0 (List.length effects);
-  let model, effects =
-    Ui_trends_page.update model
-      (Host (Call_finished (Remove_weigh_in "w2", parse {|{"deleted": true}|})))
-  in
-  Alcotest.(check bool)
-    "tells the model" true
-    (effects = [ Tell_model "The user deleted weigh-in w2 (81.5 kg)." ]);
-  match model.phase with
-  | Showing (Weights [ { id = "w1"; _ } ]) ->
-      Alcotest.(check bool) "idle again" false (Ui_trends_page.busy model)
-  | _ -> Alcotest.fail "expected w1 alone"
-
-let test_trends_page_failed_removal () =
-  let model = showing_weights () in
-  let model, _ = Ui_trends_page.update model (Press_remove "w1") in
-  let model, _ = Ui_trends_page.update model (Press_remove "w1") in
-  let model, effects =
-    Ui_trends_page.update model
-      (Host (Call_failed (Remove_weigh_in "w1", "Weigh-in not found")))
-  in
-  Alcotest.(check int) "nothing to do" 0 (List.length effects);
-  Alcotest.(check bool)
-    "failed" true
-    (Ui_action.state (Ui_trends_page.removal model "w1")
-    = Failed "Weigh-in not found");
-  (match model.phase with
-  | Showing (Weights weights) ->
-      Alcotest.(check int) "kept" 2 (List.length weights)
-  | _ -> Alcotest.fail "showing");
-  let model, _ = Ui_trends_page.update model (Press_remove "w1") in
-  let _, effects =
-    Ui_trends_page.update model
-      (Host (Call_finished (Remove_weigh_in "w1", parse {|{"deleted": false}|})))
-  in
-  Alcotest.(check int) "not told" 0 (List.length effects)
-
-let test_trends_page_days_are_read_only () =
-  let model, _ =
+let test_trends_page_shows_days () =
+  let model =
     Ui_trends_page.update Ui_trends_page.init
       (Host
          (Tool_result
@@ -1115,21 +938,21 @@ let test_trends_page_days_are_read_only () =
               text = "";
             }))
   in
-  let _, effects = Ui_trends_page.update model (Press_remove "w1") in
-  Alcotest.(check int) "nothing to remove" 0 (List.length effects);
-  let model, _ =
-    Ui_trends_page.update model
+  (match model with
+  | Showing { from_date = "2026-12-01"; days = []; _ } -> ()
+  | _ -> Alcotest.fail "expected the range");
+  match
+    Ui_trends_page.update Ui_trends_page.init
       (Host
          (Tool_result
             {
-              is_error = true;
-              structured_content = None;
-              text = "Invalid range";
+              is_error = false;
+              structured_content = Some (parse {|{"weights": []}|});
+              text = "";
             }))
-  in
-  Alcotest.(check bool)
-    "unavailable" true
-    (model.phase = Unavailable "Invalid range")
+  with
+  | Unavailable _ -> ()
+  | _ -> Alcotest.fail "expected the result refused"
 
 (* Host protocol *)
 
@@ -1185,7 +1008,9 @@ let initialize_result =
                        "platform": "web"}}|}
 
 let ready_session () =
-  let session, sent = Ui_session.start ~name:"kcal-test" ~version:"1" in
+  let session, sent =
+    Ui_session.start ~tools:[] ~name:"kcal-test" ~version:"1"
+  in
   match sent with
   | [ initialize ] ->
       let session, _, _ =
@@ -1196,7 +1021,9 @@ let ready_session () =
   | _ -> Alcotest.fail "expected one initialize request"
 
 let test_handshake () =
-  let session, sent = Ui_session.start ~name:"kcal-test" ~version:"1" in
+  let session, sent =
+    Ui_session.start ~tools:[] ~name:"kcal-test" ~version:"1"
+  in
   Alcotest.(check bool) "not ready" false (Ui_session.is_ready session);
   let initialize =
     match sent with
@@ -1241,7 +1068,9 @@ let test_handshake () =
   | _ -> Alcotest.fail "expected Ready"
 
 let test_failed_handshake () =
-  let session, sent = Ui_session.start ~name:"kcal-test" ~version:"1" in
+  let session, sent =
+    Ui_session.start ~tools:[] ~name:"kcal-test" ~version:"1"
+  in
   let id = member "id" (List.hd sent) in
   let session, sent, events =
     Ui_session.receive session (error_response id "unsupported")
@@ -1412,7 +1241,7 @@ let test_tool_calls_resolve_by_id () =
   Alcotest.(check int) "unknown id" 0 (List.length events)
 
 let test_calls_need_a_ready_session () =
-  let session, _ = Ui_session.start ~name:"kcal-test" ~version:"1" in
+  let session, _ = Ui_session.start ~tools:[] ~name:"kcal-test" ~version:"1" in
   Alcotest.check_raises "tool call"
     (Invalid_argument "Ui_session.call_tool: the session is not ready")
     (fun () ->
@@ -1444,6 +1273,181 @@ let test_model_context_updates () =
   match events with
   | [ Protocol_error _ ] -> ()
   | _ -> Alcotest.fail "expected a protocol error"
+
+let refresh_tool : Ui_session.app_tool =
+  {
+    name = "refresh";
+    title = "Refresh the card";
+    description = "Show the latest data in this card.";
+  }
+
+let test_app_tools_are_declared () =
+  let _, sent =
+    Ui_session.start ~tools:[ refresh_tool ] ~name:"kcal-test" ~version:"1"
+  in
+  let capabilities =
+    member "appCapabilities" (member "params" (List.hd sent))
+  in
+  Alcotest.check json "tools capability"
+    (parse {|{"listChanged": false}|})
+    (member "tools" capabilities);
+  let _, sent = Ui_session.start ~tools:[] ~name:"kcal-test" ~version:"1" in
+  Alcotest.(check bool)
+    "no tools, no capability" false
+    (has_member "tools"
+       (member "appCapabilities" (member "params" (List.hd sent))))
+
+let ready_session_with_tools () =
+  let session, sent =
+    Ui_session.start ~tools:[ refresh_tool ] ~name:"kcal-test" ~version:"1"
+  in
+  let session, _, _ =
+    Ui_session.receive session
+      (response ~result:initialize_result (member "id" (List.hd sent)))
+  in
+  session
+
+let test_app_tools_are_listed () =
+  let _, sent, events =
+    Ui_session.receive
+      (ready_session_with_tools ())
+      (host_request (`Int 4) "tools/list")
+  in
+  Alcotest.(check int) "no events" 0 (List.length events);
+  Alcotest.(check (list json))
+    "the list"
+    [
+      response (`Int 4)
+        ~result:
+          (parse
+             {|{"tools": [{"name": "refresh", "title": "Refresh the card",
+                           "description": "Show the latest data in this card.",
+                           "inputSchema": {"type": "object", "properties": {}}}]}|});
+    ]
+    sent
+
+let call_request id name =
+  `Assoc
+    [
+      ("jsonrpc", `String "2.0");
+      ("id", id);
+      ("method", `String "tools/call");
+      ("params", `Assoc [ ("name", `String name); ("arguments", `Assoc []) ]);
+    ]
+
+let test_app_tool_calls_reach_the_page () =
+  let session = ready_session_with_tools () in
+  let _, sent, events =
+    Ui_session.receive session (call_request (`String "c1") "refresh")
+  in
+  Alcotest.(check int) "answered later" 0 (List.length sent);
+  (match events with
+  | [ App_tool_called (call, "refresh") ] ->
+      Alcotest.check json "answer"
+        (response (`String "c1")
+           ~result:
+             (parse
+                {|{"content": [{"type": "text", "text": "Shown."}], "isError": false}|}))
+        (Ui_session.answer call ~text:"Shown." ~is_error:false)
+  | _ -> Alcotest.fail "expected the call");
+  let _, sent, events =
+    Ui_session.receive session (call_request (`Int 7) "launch")
+  in
+  Alcotest.(check int) "no event" 0 (List.length events);
+  match sent with
+  | [ reply ] ->
+      Alcotest.check json "same id" (`Int 7) (member "id" reply);
+      Alcotest.check json "tool error" (`Bool true)
+        (member "isError" (member "result" reply))
+  | _ -> Alcotest.fail "expected an error result"
+
+let app_call name =
+  match
+    Ui_session.receive
+      (ready_session_with_tools ())
+      (call_request (`String "c1") name)
+  with
+  | _, _, [ App_tool_called (call, _) ] -> call
+  | _ -> Alcotest.fail "expected the call"
+
+let answers effects =
+  List.map
+    (function
+      | Ui_meal_page.Answer { text; is_error; _ } -> (text, is_error)
+      | _ -> Alcotest.fail "expected only answers")
+    effects
+
+let test_meal_card_refreshes_when_asked () =
+  let refresh model =
+    Ui_meal_page.update model
+      (Host (App_tool_called (app_call "refresh", "refresh")))
+  in
+  let model, effects = refresh (showing ()) in
+  Alcotest.(check bool)
+    "reads the meal again" true
+    (effects
+    = [ Call_tool (Reload, "get_meal", `Assoc [ ("id", `String "m1") ]) ]);
+  Alcotest.(check bool) "busy" true (Ui_meal_page.busy model);
+  let model, effects = refresh model in
+  Alcotest.(check int) "one read for both calls" 0 (List.length effects);
+  let model, effects =
+    Ui_meal_page.update model
+      (Host
+         (Call_finished
+            (Reload, parse (meal_json ~items:[ item "i1" "oats" 300 ]))))
+  in
+  (match answers effects with
+  | [ (text, false); (again, false) ] ->
+      Alcotest.(check string) "same answer" text again;
+      Alcotest.(check bool)
+        "says what is shown" true
+        (contains text ~fragment:"oats (300 kcal)")
+  | _ -> Alcotest.fail "expected both calls answered");
+  Alcotest.(check bool) "idle" false (Ui_meal_page.busy model);
+  match model.phase with
+  | Showing meal -> Alcotest.(check int) "new items" 1 (List.length meal.items)
+  | _ -> Alcotest.fail "expected the new meal"
+
+let test_meal_card_refresh_failures () =
+  let refresh model =
+    Ui_meal_page.update model
+      (Host (App_tool_called (app_call "refresh", "refresh")))
+  in
+  let model, _ = refresh (showing ()) in
+  let model, effects =
+    Ui_meal_page.update model (Host (Call_failed (Reload, "offline")))
+  in
+  (match answers effects with
+  | [ (text, true) ] ->
+      Alcotest.(check bool) "names why" true (contains text ~fragment:"offline")
+  | _ -> Alcotest.fail "expected an error answer");
+  (match model.phase with
+  | Showing meal -> Alcotest.(check int) "kept" 2 (List.length meal.items)
+  | _ -> Alcotest.fail "expected the meal kept");
+  let model, _ = refresh (showing ()) in
+  let model, effects =
+    Ui_meal_page.update model
+      (Host (Call_failed (Reload, Ui_meal_page.missing_meal)))
+  in
+  (match answers effects with
+  | [ (text, false) ] ->
+      Alcotest.(check bool)
+        "says deleted" true
+        (contains text ~fragment:"deleted")
+  | _ -> Alcotest.fail "expected the deletion reported");
+  (match model.phase with
+  | Deleted meal -> Alcotest.(check string) "the meal" "m1" meal.id
+  | _ -> Alcotest.fail "expected the meal shown as deleted");
+  let _, effects = refresh Ui_meal_page.init in
+  (match answers effects with
+  | [ (_, true) ] -> ()
+  | _ -> Alcotest.fail "nothing loaded yet");
+  let saving, _ = Ui_meal_page.update (showing ()) (Press_remove "i1") in
+  let saving, _ = Ui_meal_page.update saving (Press_remove "i1") in
+  let _, effects = refresh saving in
+  match answers effects with
+  | [ (_, true) ] -> ()
+  | _ -> Alcotest.fail "expected an error while saving"
 
 let test_size_changed () =
   Alcotest.check json "notification"
@@ -1526,13 +1530,7 @@ let () =
           Alcotest.test_case "names a bad field" `Quick
             test_today_names_a_bad_field;
         ] );
-      ( "trends",
-        [
-          Alcotest.test_case "days" `Quick test_trends_days;
-          Alcotest.test_case "weights" `Quick test_trends_weights;
-          Alcotest.test_case "rejects other shapes" `Quick
-            test_trends_rejects_other_shapes;
-        ] );
+      ("trends", [ Alcotest.test_case "days" `Quick test_trends_days ]);
       ( "meal",
         [
           Alcotest.test_case "meal" `Quick test_meal;
@@ -1561,37 +1559,26 @@ let () =
             test_meal_page_failed_removal;
           Alcotest.test_case "deletes the meal" `Quick
             test_meal_page_deletes_the_meal;
+          Alcotest.test_case "show all" `Quick test_meal_page_show_all;
           Alcotest.test_case "edit toggle" `Quick test_meal_page_edit_toggle;
         ] );
       ( "today page",
         [
-          Alcotest.test_case "headline" `Quick test_today_headline;
-          Alcotest.test_case "window line" `Quick test_today_window_line;
-          Alcotest.test_case "weight text" `Quick test_today_weight_text;
-          Alcotest.test_case "week and maintenance" `Quick
-            test_today_week_and_maintenance;
-          Alcotest.test_case "parse weight" `Quick test_today_parse_weight;
+          Alcotest.test_case "hero" `Quick test_today_hero;
+          Alcotest.test_case "window row" `Quick test_today_window_row;
           Alcotest.test_case "clock" `Quick test_today_page_clock;
-          Alcotest.test_case "logs a weight" `Quick
-            test_today_page_logs_a_weight;
-          Alcotest.test_case "failed weight" `Quick
-            test_today_page_failed_weight;
+          Alcotest.test_case "after logging a meal" `Quick
+            test_today_page_after_logging;
         ] );
       ( "trends page",
         [
           Alcotest.test_case "text" `Quick test_trends_text;
           Alcotest.test_case "calorie chart" `Quick test_trends_calorie_chart;
-          Alcotest.test_case "weight charts" `Quick test_trends_weight_charts;
-          Alcotest.test_case "removes a weigh-in" `Quick
-            test_trends_page_removes_a_weigh_in;
-          Alcotest.test_case "failed removal" `Quick
-            test_trends_page_failed_removal;
-          Alcotest.test_case "bars and targets stay inside the plot" `Quick
-            bars_and_targets_stay_inside_the_plot;
-          Alcotest.test_case "weigh-ins stay inside the plot" `Quick
-            weigh_ins_stay_inside_the_plot;
-          Alcotest.test_case "days are read-only" `Quick
-            test_trends_page_days_are_read_only;
+          Alcotest.test_case "axis" `Quick test_trends_axis;
+          Alcotest.test_case "weight charts" `Quick test_trends_shapes;
+          Alcotest.test_case "bars stay inside the plot" `Quick
+            bars_stay_inside_the_plot;
+          Alcotest.test_case "shows days" `Quick test_trends_page_shows_days;
         ] );
       ( "protocol",
         [
@@ -1612,6 +1599,16 @@ let () =
             test_calls_need_a_ready_session;
           Alcotest.test_case "model context updates" `Quick
             test_model_context_updates;
+          Alcotest.test_case "app tools are declared" `Quick
+            test_app_tools_are_declared;
+          Alcotest.test_case "app tools are listed" `Quick
+            test_app_tools_are_listed;
+          Alcotest.test_case "app tool calls reach the page" `Quick
+            test_app_tool_calls_reach_the_page;
+          Alcotest.test_case "meal card refreshes when asked" `Quick
+            test_meal_card_refreshes_when_asked;
+          Alcotest.test_case "meal card refresh failures" `Quick
+            test_meal_card_refresh_failures;
           Alcotest.test_case "size changed" `Quick test_size_changed;
           Alcotest.test_case "every call finishes exactly once" `Quick
             every_call_finishes_exactly_once;
