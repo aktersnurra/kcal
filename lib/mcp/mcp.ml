@@ -53,8 +53,17 @@ let call_disconnect_withings service withings ~user =
       Mcp_json.text_result (`Assoc [ ("disconnected", `Bool true) ]))
     (Service.disconnect_withings service ~user)
 
-let meal_result meal =
-  Result.map (Mcp_json.meal_json meal) ~f:Mcp_json.text_result
+(* A card shows only the result that opened it; Claude must ask an open meal
+   card to read the meal again. *)
+let refresh_note meal_id =
+  Printf.sprintf
+    "If a meal card shows meal %s, call that card's refresh tool now so the \
+     user sees this change."
+    (Meal_id.to_string meal_id)
+
+let meal_result (meal : Meal.t) =
+  Result.map (Mcp_json.meal_json meal)
+    ~f:(Mcp_json.text_result_with_note ~note:(refresh_note meal.id))
 
 let run ?withings service (identity : Identity.t) ~now request =
   let user = identity.user in
@@ -123,7 +132,10 @@ let run ?withings service (identity : Identity.t) ~now request =
       Result.bind (Service.delete_item service ~user id) ~f:meal_result
   | Delete_meal meal_id ->
       Result.map
-        ~f:(fun () -> Mcp_json.text_result (`Assoc [ ("deleted", `Bool true) ]))
+        ~f:(fun () ->
+          Mcp_json.text_result_with_note
+            (`Assoc [ ("deleted", `Bool true) ])
+            ~note:(refresh_note meal_id))
         (Service.delete_meal service ~user meal_id)
   | Record_weight input ->
       Result.map

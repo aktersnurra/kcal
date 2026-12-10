@@ -532,6 +532,19 @@ let text_result value =
       ("structuredContent", value);
     ]
 
+let text_result_with_note value ~note =
+  complete
+    [
+      ( "content",
+        `List
+          [
+            `Assoc
+              [ ("type", `String "text"); ("text", `String (to_string value)) ];
+            `Assoc [ ("type", `String "text"); ("text", `String note) ];
+          ] );
+      ("structuredContent", value);
+    ]
+
 let tool_error message =
   complete
     [

@@ -62,6 +62,10 @@ val call_tool :
 (** A [tools/call] request. Raises [Invalid_argument] before [Ready]: the host
     accepts nothing but the handshake until then. *)
 
+val offer_tools : 'tag t -> app_tool list -> 'tag t * Yojson.Safe.t
+(** Replace the page's tools; the notification tells the host to list them
+    again. Raises [Invalid_argument] before [Ready]. *)
+
 val update_model_context : 'tag t -> text:string -> 'tag t * Yojson.Safe.t
 (** A [ui/update-model-context] request telling the model what the user changed.
     Raises [Invalid_argument] before [Ready]. *)

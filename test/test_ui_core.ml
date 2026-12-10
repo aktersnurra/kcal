@@ -468,7 +468,13 @@ let showing () =
               text = "";
             }))
   in
-  Alcotest.(check int) "no effects" 0 (List.length effects);
+  (match effects with
+  | [ Offer_tools [ tool ] ] ->
+      Alcotest.(check string) "the card's tool" "refresh" tool.name;
+      Alcotest.(check bool)
+        "names its meal" true
+        (contains tool.description ~fragment:"meal m1")
+  | _ -> Alcotest.fail "expected the card's tool offered");
   model
 
 let test_meal_page_shows_results () =
@@ -1289,7 +1295,7 @@ let test_app_tools_are_declared () =
     member "appCapabilities" (member "params" (List.hd sent))
   in
   Alcotest.check json "tools capability"
-    (parse {|{"listChanged": false}|})
+    (parse {|{"listChanged": true}|})
     (member "tools" capabilities);
   let _, sent = Ui_session.start ~tools:[] ~name:"kcal-test" ~version:"1" in
   Alcotest.(check bool)
@@ -1325,6 +1331,27 @@ let test_app_tools_are_listed () =
                            "inputSchema": {"type": "object", "properties": {}}}]}|});
     ]
     sent
+
+let test_app_tools_can_change () =
+  let session, sent =
+    Ui_session.offer_tools
+      (ready_session_with_tools ())
+      [ { refresh_tool with description = "Show meal m1 again." } ]
+  in
+  Alcotest.check json "the host is told"
+    (parse {|{"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}|})
+    sent;
+  let _, sent, _ =
+    Ui_session.receive session (host_request (`Int 5) "tools/list")
+  in
+  match sent with
+  | [ reply ] ->
+      Alcotest.check json "the new description" (`String "Show meal m1 again.")
+        (member "description"
+           (match member "tools" (member "result" reply) with
+           | `List [ tool ] -> tool
+           | _ -> Alcotest.fail "expected one tool"))
+  | _ -> Alcotest.fail "expected the list"
 
 let call_request id name =
   `Assoc
@@ -1603,6 +1630,8 @@ let () =
             test_app_tools_are_declared;
           Alcotest.test_case "app tools are listed" `Quick
             test_app_tools_are_listed;
+          Alcotest.test_case "app tools can change" `Quick
+            test_app_tools_can_change;
           Alcotest.test_case "app tool calls reach the page" `Quick
             test_app_tool_calls_reach_the_page;
           Alcotest.test_case "meal card refreshes when asked" `Quick

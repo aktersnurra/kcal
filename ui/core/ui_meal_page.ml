@@ -29,6 +29,7 @@ type effect_ =
   | Tell_model of string
   | After of int * msg
   | Answer of { call : Ui_session.app_call; text : string; is_error : bool }
+  | Offer_tools of Ui_session.app_tool list
 
 let shown_items = 3
 let confirmation_ms = 4000
@@ -40,6 +41,16 @@ let refresh_tool : Ui_session.app_tool =
     description =
       "Show the meal's latest saved state in this card; call it after changing \
        the meal.";
+  }
+
+let refresh_tool_for (meal : Ui_meal.meal) =
+  {
+    refresh_tool with
+    description =
+      Printf.sprintf
+        "Show meal %s (%s) as last saved in this card; call it after any \
+         change to meal %s."
+        meal.id (Ui_meal_view.title meal) meal.id;
   }
 
 let missing_meal = "record not found"
@@ -141,7 +152,11 @@ let host model (event : tag Ui_session.event) =
           ~text:("The card could not read the meal: " ^ message) )
   | Tool_result { is_error = true; text; _ }, _ ->
       ({ model with phase = Unavailable text }, [])
-  | Tool_result { structured_content = Some json; _ }, _ -> (show model json, [])
+  | Tool_result { structured_content = Some json; _ }, _ -> (
+      let model = show model json in
+      match model.phase with
+      | Showing meal -> (model, [ Offer_tools [ refresh_tool_for meal ] ])
+      | _ -> (model, []))
   | Tool_result { structured_content = None; _ }, _ ->
       ({ model with phase = Unavailable "The result has no meal." }, [])
   | Tool_cancelled _, Waiting ->

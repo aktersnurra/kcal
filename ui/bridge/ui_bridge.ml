@@ -143,6 +143,11 @@ let call_tool bridge tag ~name ~arguments =
 let answer bridge call ~text ~is_error =
   post bridge (Ui_session.answer call ~text ~is_error)
 
+let offer_tools bridge tools =
+  let session, notification = Ui_session.offer_tools bridge.session tools in
+  bridge.session <- session;
+  post bridge notification
+
 let update_model_context bridge ~text =
   let session, request = Ui_session.update_model_context bridge.session ~text in
   bridge.session <- session;

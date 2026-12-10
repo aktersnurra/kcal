@@ -100,6 +100,8 @@ let () =
           !bridge
     | After (milliseconds, msg) ->
         Ui_bridge.after ~milliseconds (fun () -> send (Page msg))
+    | Offer_tools tools ->
+        Option.iter (fun bridge -> Ui_bridge.offer_tools bridge tools) !bridge
     | Answer { call; text; is_error } ->
         Option.iter
           (fun bridge -> Ui_bridge.answer bridge call ~text ~is_error)

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-11 — Meal card: get Claude to call refresh
+
+- In a real chat Claude saw the Meal card's `refresh` tool but didn't call it after `update_meal_item`. Every meal change (`update_meal`, `add_meal_item`, `update_meal_item`, `delete_meal_item`, `delete_meal`) now ends its result with a second text block asking Claude to call the refresh tool of a card showing that meal, by id.
+- The card's tool names its meal ("Show meal m1 (Breakfast) as last saved in this card; …"), updated with `notifications/tools/list_changed` once the meal loads, so two open meal cards are told apart.
+- Checked: all tests, and the fake host's "Claude: correct item, refresh" flow in headless Chrome. Not yet seen in Claude itself.
+
 ## 2026-12-09 — MCP App: fewer cards, one shared layout
 
 - Five tools show a card instead of twelve, so one request shows at most one: `get_context` and `record_meal` (Today), `get_meal` (Meal), `get_daily_series` (Trends), `query_weights` (Weight). Logging a weight (`record_weight`) and corrections (`update_meal`, `add_meal_item`, `update_meal_item`, `delete_meal_item`, `get_weight`, `update_weight`) answer in text.

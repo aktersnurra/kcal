@@ -846,6 +846,49 @@ let test_query_weights_carries_the_target_weight () =
                  ])));
       Alcotest.check json "the goal's target" (`Float 78.5) (target ()))
 
+(* An open meal card shows a change only when Claude calls the card's refresh
+   tool, so every change to a meal says so in the result Claude reads. *)
+let test_meal_changes_ask_for_the_card_refresh () =
+  Test_support.with_store (fun store user ->
+      let service = Service.make ~store in
+      let meal =
+        Option.value_exn
+          (Result.ok
+             (Test_support.record_meal_raw service ~user
+                (Test_support.meal_input ())))
+      in
+      let meal_id = Meal_id.to_string meal.id in
+      let item_id = Meal_item_id.to_string (Test_support.only_item meal).id in
+      let texts response =
+        match result_member "content" response with
+        | Some (`List blocks) ->
+            List.filter_map blocks ~f:(function
+              | `Assoc block -> (
+                  match List.Assoc.find block ~equal:String.equal "text" with
+                  | Some (`String text) -> Some text
+                  | _ -> None)
+              | _ -> None)
+        | _ -> Alcotest.fail "no content"
+      in
+      let asks_for_refresh name arguments =
+        let response =
+          Mcp.handle ~service
+            ~identity:(identity user [ "ledger:write" ])
+            (call name (`Assoc arguments))
+        in
+        ignore (successful_tool_payload response);
+        Alcotest.(check bool)
+          (name ^ " asks for the card's refresh")
+          true
+          (List.exists (texts response) ~f:(fun text ->
+               contains text "refresh" && contains text meal_id))
+      in
+      asks_for_refresh "update_meal_item"
+        [ ("id", `String item_id); ("confidence", `Float 0.5) ];
+      asks_for_refresh "update_meal"
+        [ ("id", `String meal_id); ("label", `String "lunch") ];
+      asks_for_refresh "delete_meal" [ ("id", `String meal_id) ])
+
 let test_get_summary_reports_averages_targets_and_trend () =
   Test_support.with_store (fun store user ->
       let service = Service.make ~store in
@@ -1821,6 +1864,8 @@ let () =
             `Quick test_get_summary_reports_averages_targets_and_trend;
           Alcotest.test_case "query_weights carries the target weight" `Quick
             test_query_weights_carries_the_target_weight;
+          Alcotest.test_case "meal changes ask for the card refresh" `Quick
+            test_meal_changes_ask_for_the_card_refresh;
           Alcotest.test_case "get_context is empty without records" `Quick
             test_get_context_is_empty_without_records;
           Alcotest.test_case

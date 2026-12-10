@@ -35,7 +35,9 @@ type effect_ =
   | Tell_model of string
   | After of int * msg
   | Answer of { call : Ui_session.app_call; text : string; is_error : bool }
-      (** Reply to the model's call to the card's tool. *)
+  | Offer_tools of Ui_session.app_tool list
+      (** Replace the tools the card offers the model. *)
+(** Reply to the model's call to the card's tool. *)
 
 val shown_items : int
 (** Items listed before "+ N more". *)
@@ -44,6 +46,10 @@ val confirmation_ms : int
 
 val refresh_tool : Ui_session.app_tool
 (** The tool the card offers the model: read the meal again and show it. *)
+
+val refresh_tool_for : Ui_meal.meal -> Ui_session.app_tool
+(** {!refresh_tool} naming the meal the card shows, so the model can tell cards
+    apart. *)
 
 val missing_meal : string
 (** get_meal's error text for a meal that no longer exists. *)

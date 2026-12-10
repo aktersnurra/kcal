@@ -22,6 +22,9 @@ val weight_json : Weigh_in.t -> Yojson.Safe.t
 val withings_status_json : Withings_connection.status -> Yojson.Safe.t
 val text_result : Yojson.Safe.t -> Yojson.Safe.t
 
+val text_result_with_note : Yojson.Safe.t -> note:string -> Yojson.Safe.t
+(** Like {!text_result}, with [note] as a second text block for the model. *)
+
 val to_string : Yojson.Safe.t -> string
 (** Serializes a response, writing each float as the shortest decimal that reads
     back as the same float (74.9, not 74.90000000000001). *)

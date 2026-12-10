@@ -77,7 +77,7 @@ let start ~tools ~name ~version =
                  (("availableDisplayModes", `List [ `String "inline" ])
                  ::
                  (if tools = [] then []
-                  else [ ("tools", `Assoc [ ("listChanged", `Bool false) ]) ]))
+                  else [ ("tools", `Assoc [ ("listChanged", `Bool true) ]) ]))
              );
              ("protocolVersion", `String protocol_version);
            ])
@@ -125,6 +125,11 @@ let call_tool session tag ~name ~arguments =
   require_ready session "call_tool";
   request session (Tool_call tag) ~method_:"tools/call"
     ~params:(`Assoc [ ("name", `String name); ("arguments", arguments) ])
+
+let offer_tools session tools =
+  require_ready session "offer_tools";
+  ( { session with tools },
+    notification ~method_:"notifications/tools/list_changed" None )
 
 let update_model_context session ~text =
   require_ready session "update_model_context";

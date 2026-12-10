@@ -21,6 +21,7 @@ val call_tool : 'tag t -> 'tag -> name:string -> arguments:Yojson.Safe.t -> unit
 val answer :
   'tag t -> Ui_session.app_call -> text:string -> is_error:bool -> unit
 
+val offer_tools : 'tag t -> Ui_session.app_tool list -> unit
 val update_model_context : 'tag t -> text:string -> unit
 
 val after : milliseconds:int -> (unit -> unit) -> unit
